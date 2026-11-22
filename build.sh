@@ -16,16 +16,21 @@ export MVK_CONFIG_LOG_METAL_SHADER_COMPILE=1
 export MVK_DEBUG=1
 
 mac_backend="vk_molten"
+fixed_precision=0
 
 while [[ $# -gt 0 ]]; do
     case $1 in
+        -fixed_precision)
+            fixed_precision=1
+            shift
+            ;;
         -mb|--mac_backend)
             mac_backend="$2"
             shift 2
             ;;
         *)
             echo "Unknown option: $1"
-            echo "Usage: $0 [-mb|--mac_backend <metal|vk_molten|vk_kosmic>]"
+            echo "Usage: $0 [-fixed_precision] [-mb|--mac_backend <metal|vk_molten|vk_kosmic>]"
             exit 1
             ;;
     esac
@@ -91,6 +96,7 @@ if [ $machine = Mac ]; then
 	if [ "$mac_backend" = "metal" ]; then
 		clang -ObjC -g ./src/main.c \
 			-o bin/game \
+			-DUSE_FIXED_PRECISION="$fixed_precision" \
 			-std=$C_GAME_C_STD \
 			-I /usr/local/include/vulkan \
 			-I ./src/ \
@@ -105,6 +111,7 @@ if [ $machine = Mac ]; then
 		clang -ObjC -g ./src/main.c \
 			$vulkan_link \
 			-o bin/game \
+			-DUSE_FIXED_PRECISION="$fixed_precision" \
 			-std=$C_GAME_C_STD \
 			-I /usr/local/include/vulkan \
 			-I ./src/ \
@@ -126,6 +133,7 @@ elif [ $machine = MinGW ]; then
 	#Build and Run for Windows
 	clang -g -gcodeview src/main.c \
 		-o ./bin/game.exe \
+		-DUSE_FIXED_PRECISION="$fixed_precision" \
 		-std=$C_GAME_C_STD \
 		-l user32.lib ${VULKAN_SDK}/Lib/vulkan-1.lib \
 		-I ${VULKAN_SDK}/Include \

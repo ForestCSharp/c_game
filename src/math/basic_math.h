@@ -1,10 +1,10 @@
 #pragma once
 
-#include <math.h>
 #include <stdlib.h>
 
 #include "assert.h"
 #include "basic_types.h"
+#include "math/real.h"
 
 #ifndef MAX
 #define MAX(x, y) (((x) > (y)) ? (x) : (y))
@@ -19,84 +19,88 @@
 #endif
 
 #ifndef ABS
-#define ABS(value) (value < 0 ? -value : value)
+#define ABS(value) ((value) < 0 ? -(value) : (value))
 #endif
 
-float lerp(float t, float a, float b)
+static inline real lerp(real t, real a, real b)
 {
-    return (a * (1.0 - t)) + (b * t);
+	return real_add(real_mul(a, real_sub(REAL_ONE, t)), real_mul(b, t));
 }
 
-float unlerp(float t, float a, float b)
+static inline real unlerp(real t, real a, real b)
 {
-    if (a != b)
-    {
-        return (t - a) / (b - a);
-    }
-    else
-    {
-        return 0.f;
-    }
+	if (real_ne(a, b))
+	{
+		return real_div(real_sub(t, a), real_sub(b, a));
+	}
+	else
+	{
+		return REAL_ZERO;
+	}
 }
 
-float remap(float x, float in_range_min, float in_range_max, float out_range_min, float out_range_max)
+static inline real remap(real x, real in_range_min, real in_range_max, real out_range_min, real out_range_max)
 {
-    return lerp(unlerp(x, in_range_min, in_range_max), out_range_min, out_range_max);
+	return lerp(unlerp(x, in_range_min, in_range_max), out_range_min, out_range_max);
 }
 
-float remap_clamped(float x, float in_range_min, float in_range_max, float out_range_min, float out_range_max)
+static inline real remap_clamped(real x, real in_range_min, real in_range_max, real out_range_min, real out_range_max)
 {
-    return remap(CLAMP(x, in_range_min, in_range_max), in_range_min, in_range_max, out_range_min, out_range_max);
+	return remap(real_clamp(x, in_range_min, in_range_max), in_range_min, in_range_max, out_range_min, out_range_max);
 }
 
-static const float PI = 3.14159265358979323846;
-static const float DEGREES_TO_RADIANS = PI / 180.0f;
-static const float RADIANS_TO_DEGREES = 1.0f / DEGREES_TO_RADIANS;
+#define PI REAL_PI
+#define DEGREES_TO_RADIANS REAL_DEG_TO_RAD
+#define RADIANS_TO_DEGREES REAL_RAD_TO_DEG
 
-float degrees_to_radians(const float degrees)
+static inline real degrees_to_radians(const real degrees)
 {
-    return degrees * DEGREES_TO_RADIANS;
+	return real_mul(degrees, DEGREES_TO_RADIANS);
 }
 
-float radians_to_degrees(const float radians)
+static inline real radians_to_degrees(const real radians)
 {
-    return radians * RADIANS_TO_DEGREES;
+	return real_mul(radians, RADIANS_TO_DEGREES);
 }
 
-float f32_fractional(const float input)
+static inline real real_fractional(const real input)
 {
-    float integral;
-    return modff(input, &integral);
+	return real_frac(input);
 }
 
-#define ZERO_TOLERANCE 0.0001
+static const real ZERO_TOLERANCE = REAL_CONST(0.0001);
 
-bool f32_nearly_zero(const float value)
+static inline bool real_nearly_zero(const real value)
 {
-	return ABS(value) <= ZERO_TOLERANCE;
+	return real_le(real_abs(value), ZERO_TOLERANCE);
 }
 
-bool f32_nearly_equal(const float a, const float b)
+static inline bool real_nearly_equal(const real a, const real b)
 {
-	return f32_nearly_zero(a - b);
+	return real_nearly_zero(real_sub(a, b));
 }
 
-f32 rand_f32(f32 lower_bound, f32 upper_bound)
+static inline real rand_real(real lower_bound, real upper_bound)
 {
-	return lower_bound + (f32)(rand()) / (((f32)RAND_MAX/(upper_bound-lower_bound)));
+#if USE_FIXED_PRECISION
+	i64 r = (i64)rand();
+	real span = real_sub(upper_bound, lower_bound);
+	real offset = (real){ .raw = (i64)(((__int128)r * (__int128)span.raw) / (__int128)RAND_MAX) };
+	return real_add(lower_bound, offset);
+#else
+	f32 t = (f32)rand() / (f32)RAND_MAX;
+	return (real){ .raw = lower_bound.raw + t * (upper_bound.raw - lower_bound.raw) };
+#endif
 }
 
-f64 rand_f64(f64 lower_bound, f64 upper_bound)
+static inline i32 rand_i32(i32 lower_bound, i32 upper_bound)
 {
-	return lower_bound + (f64)(rand()) / (((f64)RAND_MAX/(upper_bound-lower_bound)));
+	if (upper_bound <= lower_bound) { return lower_bound; }
+	return lower_bound + (i32)((i64)rand() * (i64)(upper_bound - lower_bound) / (i64)RAND_MAX);
 }
 
-i32 rand_i32(i32 lower_bound, i32 upper_bound)
+static inline i64 rand_i64(i64 lower_bound, i64 upper_bound)
 {
-	return lower_bound + (i32)(rand()) / (((i32)RAND_MAX/(upper_bound-lower_bound)));
-}
-
-i64 rand_i64(i64 lower_bound, i64 upper_bound)
-{
-	return lower_bound + (i64)(rand()) / (((i64)RAND_MAX/(upper_bound-lower_bound)));
+	if (upper_bound <= lower_bound) { return lower_bound; }
+	return lower_bound + (i64)((__int128)rand() * (__int128)(upper_bound - lower_bound) / (__int128)RAND_MAX);
 }

@@ -46,7 +46,7 @@ int main()
 	}
 
 	// Go ahead and allocate the buffer we use to animate our joints
-	Mat4* joint_matrices = FCS_MEM_ALLOC_ZEROED(animated_model.num_joints * sizeof(Mat4));
+	GpuMat4* joint_matrices = FCS_MEM_ALLOC_ZEROED(animated_model.num_joints * sizeof(GpuMat4));
 	GpuBufferCreateInfo joints_buffer_create_info = {
 		.usage = GPU_BUFFER_USAGE_STORAGE_BUFFER,
 		.is_cpu_visible = true,
@@ -69,22 +69,22 @@ int main()
 	gpu_create_shader(&gpu_device, &fragment_shader_create_info, &gpu_fragment_shader);
 
 	typedef struct UniformStruct {
-		Mat4 model;
-		Mat4 view;
-		Mat4 projection;
+		GpuMat4 model;
+		GpuMat4 view;
+		GpuMat4 projection;
 		bool is_skinned;
 		uint padding[3];
 	} UniformStruct;
 
-	Mat4 view_matrix = mat4_look_at(vec3_new(0,0,0), vec3_new(0,0,1), vec3_new(0,1,0));
-	Mat4 proj_matrix = mat4_perspective(60.0f, (float)window_width / (float)window_height, 0.01f, 4000.0f);
+	Mat4 view_matrix = mat4_look_at(vec3_zero, vec3_new(REAL_ZERO, REAL_ZERO, REAL_ONE), vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO));
+	GpuMat4 proj_matrix = gpu_mat4_perspective(60.0f, (f32)window_width / window_height, 0.01f, 4000.0f);
 
 	// Static Uniform Data Setup
 	Quat static_rotation = quat_identity;
-	Vec3 static_translation = vec3_new(-2,0.25,5);
+	Vec3 static_translation = vec3_new(REAL_INT(-2), REAL(0.25), REAL_INT(5));
 
 	Mat4 static_model_matrix = mat4_mul_mat4(
-		mat4_scale(vec3_new(1, 1, 1)),
+		mat4_scale(vec3_one),
 		mat4_mul_mat4(
 			quat_to_mat4(static_rotation), 
 			mat4_translation(static_translation)
@@ -92,8 +92,8 @@ int main()
 	);
 
 	UniformStruct static_uniform_data = {
-		.model = static_model_matrix,
-		.view = view_matrix,
+		.model = gpu_mat4(static_model_matrix),
+		.view = gpu_mat4(view_matrix),
 		.projection = proj_matrix,
 		.is_skinned = false,
 	};
@@ -108,11 +108,11 @@ int main()
 	gpu_create_buffer(&gpu_device, &static_uniform_buffer_create_info, &static_uniform_buffer);
 
 	// Animated Uniform Data Setup
-	Quat animated_rotation = quat_new(vec3_new(0,1,0), 180.f * DEGREES_TO_RADIANS); 
-	Vec3 animated_translation = vec3_new(2,-0.5,5);
+	Quat animated_rotation = quat_new(vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO), degrees_to_radians(REAL_INT(180))); 
+	Vec3 animated_translation = vec3_new(REAL_INT(2), REAL(-0.5), REAL_INT(5));
 
 	Mat4 animated_model_matrix = mat4_mul_mat4(
-		mat4_scale(vec3_new(1, 1, 1)),
+		mat4_scale(vec3_one),
 		mat4_mul_mat4(
 			quat_to_mat4(animated_rotation), 
 			mat4_translation(animated_translation)
@@ -120,8 +120,8 @@ int main()
 	);
 
 	UniformStruct animated_uniform_data = {
-		.model = animated_model_matrix,
-		.view = view_matrix,
+		.model = gpu_mat4(animated_model_matrix),
+		.view = gpu_mat4(view_matrix),
 		.projection = proj_matrix,
 		.is_skinned = true,
 	};
@@ -301,7 +301,7 @@ int main()
 	while (window_handle_messages(&window))
 	{
 		const i64 app_memory_usage = app_get_memory_usage();
-		printf("App Memory Usage: %f MiB\n", (double) app_memory_usage / 1024.f / 1024.f);
+		printf("App Memory Usage: %f MiB\n", (f64)app_memory_usage / 1048576.0);
 
 		if (window_input_pressed(&window, KEY_ESCAPE))
 		{
@@ -309,12 +309,12 @@ int main()
 		}
 		
         const u64 new_time = time_now();
-        const double delta_time = time_seconds(new_time - time);
+        const real delta_time = time_simulation_seconds(new_time - time);
         time = new_time;
 
 		{	// Updating Static Uniform Data
-			static_rotation = quat_normalize(quat_mul(static_rotation, quat_new(vec3_new(0,1,0), 0.01f)));
-			static_uniform_data.model = mat4_mul_mat4(quat_to_mat4(static_rotation), mat4_translation(static_translation));
+			static_rotation = quat_normalize(quat_mul(static_rotation, quat_new(vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO), REAL(0.01))));
+			static_uniform_data.model = gpu_mat4(mat4_mul_mat4(quat_to_mat4(static_rotation), mat4_translation(static_translation)));
 			GpuBufferWriteInfo uniform_buffer_write_info = {
 				.buffer = &static_uniform_buffer,
 				.size = sizeof(UniformStruct),
@@ -324,14 +324,14 @@ int main()
 		}
 
 		{	// Updating Animated Model
-			static float current_anim_time = 0.0f;
-			static const float animation_rate = 1.0f;
-			current_anim_time += (delta_time * animation_rate);
-			if (current_anim_time > animated_model.baked_animation.end_time)
+			static real current_anim_time = REAL_CONST(0.0);
+			static const real animation_rate = REAL_CONST(1.0);
+			current_anim_time = real_add(current_anim_time, real_mul(delta_time, animation_rate));
+			if (real_gt(current_anim_time, animated_model.baked_animation.end_time))
 			{ 
 				current_anim_time = animated_model.baked_animation.start_time;
 			}
-			if (current_anim_time < animated_model.baked_animation.start_time)
+			if (real_lt(current_anim_time, animated_model.baked_animation.start_time))
 			{ 
 				current_anim_time = animated_model.baked_animation.end_time;
 			}
@@ -339,7 +339,7 @@ int main()
 			animated_model_update_animation(&animated_model, current_anim_time, joint_matrices);
 			GpuBufferWriteInfo joint_matrices_buffer_write_info = {
 				.buffer = &joint_matrices_buffer,
-				.size = sizeof(Mat4) * animated_model.num_joints,
+				.size = sizeof(GpuMat4) * animated_model.num_joints,
 				.data = joint_matrices,
 			};
 			gpu_write_buffer(&gpu_device, &joint_matrices_buffer_write_info);

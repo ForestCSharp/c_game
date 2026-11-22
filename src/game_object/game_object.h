@@ -144,9 +144,9 @@ typedef struct AnimatedModelComponent
 {
 	AnimatedModel animated_model;
 	GpuBuffer joint_matrices_buffer;
-	Mat4* mapped_buffer_data;
-	float animation_rate;
-	float current_anim_time;
+	GpuMat4* mapped_buffer_data;
+	real animation_rate;
+	real current_anim_time;
 } AnimatedModelComponent;
 
 typedef struct ObjectRenderDataComponent
@@ -158,7 +158,7 @@ typedef struct ObjectRenderDataComponent
 
 typedef struct PlayerControlComponent
 {
-	float move_speed;
+	real move_speed;
 } PlayerControlComponent;
 
 
@@ -166,7 +166,7 @@ typedef struct CameraComponent
 {
 	Vec3 camera_up;
 	Vec3 camera_forward;
-	float fov;
+	f32 fov;
 } CameraComponent;
 
 typedef struct PhysicsBodyComponent
@@ -368,7 +368,7 @@ void game_object_render_data_setup(GameObjectManager* manager, GpuDevice* in_gpu
 		assert(static_model_component == NULL || animated_model_component == NULL);
 
 		ObjectUniformStruct initial_uniform_data = {
-			.model = mat4_identity,
+			.model = gpu_mat4(mat4_identity),
 			.is_skinned = animated_model_component != NULL,
 		};
 

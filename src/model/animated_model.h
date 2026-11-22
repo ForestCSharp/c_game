@@ -9,7 +9,7 @@
 // ---- Source Animation: References GLTF Hierarchy Directly... slow to compute poses ---- //
 typedef struct SourceAnimationKeyframe
 {
-    float time;
+    real time;
 	union
 	{
 		Vec3 scale;
@@ -38,15 +38,15 @@ typedef struct SourceAnimation
 
 typedef struct BakedAnimationKeyframe
 {
-    float time;
-	Mat4* joint_matrices; 
+    real time;
+	GpuMat4* joint_matrices;
 } BakedAnimationKeyframe;
 
 typedef struct BakedAnimation
 {
-    float timestep; // baked frames all have equal timesteps, used for fast access
-	float start_time;
-	float end_time;
+    real timestep; // baked frames all have equal timesteps, used for fast access
+	real start_time;
+	real end_time;
 
     i32 num_keyframes;
     BakedAnimationKeyframe* keyframes;
@@ -56,8 +56,8 @@ typedef struct BakedAnimation
 // ---- Animated Model ---- //
 typedef struct SkinnedVertex
 {
-    Vec4 joint_indices;
-    Vec4 joint_weights;
+    GpuVec4 joint_indices;
+    GpuVec4 joint_weights;
 } SkinnedVertex;
 
 typedef struct AnimatedModel
@@ -72,7 +72,7 @@ typedef struct AnimatedModel
     u32* indices;
 
 	i32 num_joints;
-	Mat4* inverse_bind_matrices;
+	GpuMat4* inverse_bind_matrices;
 	BakedAnimation baked_animation;
 
 	// GPU DATA
@@ -121,7 +121,7 @@ void anim_data_lerp_and_set(
 	GltfAnimationPath path, 
 	SourceAnimationKeyframe* in_left_keyframe, 
 	SourceAnimationKeyframe* in_right_keyframe, 
-	float t
+	real t
 )
 {
 	switch (path)
@@ -149,7 +149,7 @@ void anim_data_lerp_and_set(
 	}
 }
 
-void anim_data_compute_from_channel(NodeAnimData* anim_data, SourceAnimationChannel* in_channel, float in_time)
+void anim_data_compute_from_channel(NodeAnimData* anim_data, SourceAnimationChannel* in_channel, real in_time)
 {
     assert(in_channel->num_keyframes > 0);
 
@@ -157,18 +157,18 @@ void anim_data_compute_from_channel(NodeAnimData* anim_data, SourceAnimationChan
     for (i32 keyframe_idx = 0; keyframe_idx < in_channel->num_keyframes; ++keyframe_idx)
 	{
         SourceAnimationKeyframe* current_keyframe = &in_channel->keyframes[keyframe_idx];
-		if (in_time < current_keyframe->time || keyframe_idx == last_keyframe_idx)
+		if (real_lt(in_time, current_keyframe->time) || keyframe_idx == last_keyframe_idx)
 		{
 			anim_data_set(anim_data, in_channel->path, current_keyframe);
 			return;
 		}
 
 		SourceAnimationKeyframe* next_keyframe = &in_channel->keyframes[keyframe_idx + 1];
-		if (in_time >= current_keyframe->time && in_time <= next_keyframe->time)
+		if (real_ge(in_time, current_keyframe->time) && real_le(in_time, next_keyframe->time))
 		{
-			const float numerator = in_time - current_keyframe->time;
-			const float denominator = (next_keyframe->time - current_keyframe->time);
-			const float t = numerator / denominator;
+			const real numerator = real_sub(in_time, current_keyframe->time);
+			const real denominator = real_sub(next_keyframe->time, current_keyframe->time);
+			const real t = denominator.raw != 0 ? real_div(numerator, denominator) : REAL_ZERO;
 
 			switch (in_channel->interpolation)
 			{
@@ -381,12 +381,12 @@ bool animated_model_load(const char* gltf_path, GpuDevice* in_gpu_device, Animat
 
 		// Copy Inverse Bind Matrices
 		out_model->num_joints = skin->num_joints;
-		out_model->inverse_bind_matrices = FCS_MEM_ALLOC_ZEROED(out_model->num_joints * sizeof(Mat4));
+		out_model->inverse_bind_matrices = FCS_MEM_ALLOC_ZEROED(out_model->num_joints * sizeof(GpuMat4));
 		{
 			 u8* bind_matrices_buffer = skin->inverse_bind_matrices->buffer_view->buffer->data;
 			bind_matrices_buffer += gltf_accessor_get_initial_offset(skin->inverse_bind_matrices);
 			u32 bind_matrices_buffer_byte_stride = gltf_accessor_get_stride(skin->inverse_bind_matrices);
-			assert(bind_matrices_buffer_byte_stride == sizeof(Mat4));
+			assert(bind_matrices_buffer_byte_stride == sizeof(GpuMat4));
 
 			for (i32 joint_idx = 0; joint_idx < skin->num_joints; ++joint_idx)
 			{
@@ -396,8 +396,8 @@ bool animated_model_load(const char* gltf_path, GpuDevice* in_gpu_device, Animat
 		}
 
         // Load Animation Channels and determine Animation Start and End Times
-        optional(f32) animation_start = {};
-        optional(f32) animation_end = {};
+        optional(real) animation_start = {0};
+        optional(real) animation_end = {0};
 
         for (i32 channel_idx = 0; channel_idx < animation->num_channels; ++channel_idx)
         {
@@ -425,17 +425,37 @@ bool animated_model_load(const char* gltf_path, GpuDevice* in_gpu_device, Animat
             {
                 SourceAnimationKeyframe* source_keyframe = &source_channel->keyframes[keyframe_idx];
 
-                memcpy(&source_keyframe->time, input_buffer, input_buffer_byte_stride);
+                float raw_time = 0.0f;
+                memcpy(&raw_time, input_buffer, input_buffer_byte_stride);
+                source_keyframe->time = real_from_f32(raw_time);
                 input_buffer += input_buffer_byte_stride;
 
-                memcpy(&source_keyframe->value, output_buffer, output_buffer_byte_stride);
+                float raw_vals[4] = {0};
+                memcpy(raw_vals, output_buffer, output_buffer_byte_stride);
+                if (source_channel->path == GLTF_ANIMATION_PATH_ROTATION)
+                {
+                    source_keyframe->value.rotation = (Quat){
+                        .x = real_from_f32(raw_vals[0]),
+                        .y = real_from_f32(raw_vals[1]),
+                        .z = real_from_f32(raw_vals[2]),
+                        .w = real_from_f32(raw_vals[3]),
+                    };
+                }
+                else
+                {
+                    source_keyframe->value.translation = vec3_new(
+                        real_from_f32(raw_vals[0]),
+                        real_from_f32(raw_vals[1]),
+                        real_from_f32(raw_vals[2])
+                    );
+                }
                 output_buffer += output_buffer_byte_stride;
 
-                if (!optional_is_set(animation_start) || optional_get(animation_start) > source_keyframe->time)
+                if (!optional_is_set(animation_start) || real_gt(optional_get(animation_start), source_keyframe->time))
                 {
                     optional_set(animation_start, source_keyframe->time);
                 }
-                if (!optional_is_set(animation_end) || optional_get(animation_end) < source_keyframe->time)
+                if (!optional_is_set(animation_end) || real_lt(optional_get(animation_end), source_keyframe->time))
                 {
                     optional_set(animation_end, source_keyframe->time);
                 }
@@ -443,12 +463,12 @@ bool animated_model_load(const char* gltf_path, GpuDevice* in_gpu_device, Animat
         }
 
         assert(optional_is_set(animation_start) && optional_is_set(animation_end));
-		const float animation_duration = optional_get(animation_end) - optional_get(animation_start);
+		const real animation_duration = real_sub(optional_get(animation_end), optional_get(animation_start));
 
-        const float timestep = 1.0f / 60.0f;
+        const real timestep = REAL_RATIO(1, 60);
 
-		i32 num_keyframes = (i32) ceil(animation_duration / timestep);
-		if (!f32_nearly_equal(optional_get(animation_start) + timestep * (num_keyframes - 1), optional_get(animation_end)))
+		i32 num_keyframes = real_to_i32(real_ceil(real_div(animation_duration, timestep)));
+		if (!real_nearly_equal(real_add(optional_get(animation_start), real_mul_i32(timestep, num_keyframes - 1)), optional_get(animation_end)))
 		{
 			++num_keyframes;
 		}
@@ -463,11 +483,11 @@ bool animated_model_load(const char* gltf_path, GpuDevice* in_gpu_device, Animat
 
 		for (i32 keyframe_idx = 0; keyframe_idx < num_keyframes; ++keyframe_idx)
 		{
-			const float current_time = MIN(optional_get(animation_start) + timestep * (float)keyframe_idx, optional_get(animation_end));
+			const real current_time = real_min(real_add(optional_get(animation_start), real_mul_i32(timestep, keyframe_idx)), optional_get(animation_end));
 			BakedAnimationKeyframe* keyframe = &out_model->baked_animation.keyframes[keyframe_idx];
 			*keyframe = (BakedAnimationKeyframe) {
 				.time = current_time,
-				.joint_matrices = FCS_MEM_ALLOC_ZEROED(skin->num_joints * sizeof(Mat4)),
+				.joint_matrices = FCS_MEM_ALLOC_ZEROED(skin->num_joints * sizeof(GpuMat4)),
 			};
 
 			const i32 num_gltf_nodes = out_model->gltf_asset.num_nodes;
@@ -492,7 +512,7 @@ bool animated_model_load(const char* gltf_path, GpuDevice* in_gpu_device, Animat
 				GltfNode* joint = skin->joints[joint_idx];
 
 				Mat4 global_joint_transform = compute_animated_node_transform(joint, out_model->gltf_asset.nodes, node_anim_data_array, num_gltf_nodes);
-				keyframe->joint_matrices[joint_idx] = global_joint_transform;
+				keyframe->joint_matrices[joint_idx] = gpu_mat4(global_joint_transform);
 			}
 
 			FCS_MEM_FREE(node_anim_data_array);
@@ -529,7 +549,7 @@ bool animated_model_load(const char* gltf_path, GpuDevice* in_gpu_device, Animat
 
 
 		// Size of our joint related matrices buffers
-		out_model->joints_buffer_size = out_model->num_joints * sizeof(Mat4);
+		out_model->joints_buffer_size = out_model->num_joints * sizeof(GpuMat4);
 
 		GpuBufferCreateInfo joints_buffer_create_info = {
 				.usage = GPU_BUFFER_USAGE_STORAGE_BUFFER,
@@ -568,7 +588,7 @@ void animated_model_free(GpuDevice* in_gpu_device, AnimatedModel* in_model)
 	FCS_MEM_FREE(in_model->baked_animation.keyframes);
 }
 
-void animated_model_update_animation(AnimatedModel* in_model, float in_anim_time, Mat4* out_joint_matrices)
+void animated_model_update_animation(AnimatedModel* in_model, real in_anim_time, GpuMat4* out_joint_matrices)
 {
 	assert(out_joint_matrices); 
 
@@ -581,23 +601,28 @@ void animated_model_update_animation(AnimatedModel* in_model, float in_anim_time
 
 		const bool is_last_keyframe = keyframe_idx == last_keyframe_idx; 
 		// If anim time is before or after all of our keyframes, clamp to first/last keyframe
-		if (in_anim_time <= keyframe->time || is_last_keyframe)
+		if (real_le(in_anim_time, keyframe->time) || is_last_keyframe)
 		{
-			memcpy(out_joint_matrices, keyframe->joint_matrices, sizeof(Mat4) * in_model->num_joints);
+			memcpy(out_joint_matrices, keyframe->joint_matrices, in_model->num_joints * sizeof(*out_joint_matrices));
 			break;
 		}
 		
 		BakedAnimationKeyframe* next_keyframe = &animation->keyframes[keyframe_idx + 1];
-	  	if (in_anim_time <= next_keyframe->time)
+		if (real_le(in_anim_time, next_keyframe->time))
 		{
-			const float numerator = in_anim_time - keyframe->time;
-			const float denominator = (next_keyframe->time - keyframe->time);
-			const float t = numerator / denominator;
-	
+			const f32 elapsed = real_to_f32(real_sub(in_anim_time, keyframe->time));
+			const f32 duration = real_to_f32(real_sub(next_keyframe->time, keyframe->time));
+			const f32 t = elapsed / duration;
+
 			// Matrix Lerp. Not ideal but should be acceptable at our sampling rate
 			for (i32 joint_idx = 0; joint_idx < in_model->num_joints; ++joint_idx)
 			{
-				out_joint_matrices[joint_idx] = mat4_lerp(t, keyframe->joint_matrices[joint_idx], next_keyframe->joint_matrices[joint_idx]);
+				for (i32 col = 0; col < 4; ++col)
+				{
+					out_joint_matrices[joint_idx].columns[col] = gpu_vec4_lerp(t,
+						keyframe->joint_matrices[joint_idx].columns[col],
+						next_keyframe->joint_matrices[joint_idx].columns[col]);
+				}
 			}
 
 			break;

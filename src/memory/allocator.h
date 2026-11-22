@@ -107,7 +107,7 @@ typedef struct AllocationHeader
 
 const size_t ALLOCATION_HEADER_SIZE = sizeof(AllocationHeader);
 
-i32 get_allocated_memory()
+i64 get_allocated_memory(void)
 {
 	return atomic_i64_get(&total_allocated_memory);
 }

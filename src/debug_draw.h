@@ -22,15 +22,15 @@ typedef enum DebugDrawType
 
 typedef struct DebugDrawVertex
 {
-    Vec4 position;
-    Vec4 normal;
-    Vec4 color;
+    GpuVec4 position;
+    GpuVec4 normal;
+    GpuVec4 color;
 } DebugDrawVertex;
 
 typedef struct DebugDrawUniformStruct
 {
-	Mat4 view;
-	Mat4 projection;
+	GpuMat4 view;
+	GpuMat4 projection;
 } DebugDrawUniformStruct;
 
 typedef struct DebugDrawList
@@ -278,12 +278,12 @@ void debug_draw_begin_frame(DebugDrawContext* in_context, const i32 in_swapchain
 	);
 }
 
-void debug_draw_end_frame(DebugDrawContext* debug_draw_context, GpuDevice* in_gpu_device, Mat4* view, Mat4* projection)
+void debug_draw_end_frame(DebugDrawContext* debug_draw_context, GpuDevice* in_gpu_device, const GpuMat4* view, const GpuMat4* projection)
 {
 	DebugDrawData* current_draw_data = debug_draw_get_current_draw_data(debug_draw_context);
 
 	DebugDrawUniformStruct* uniform_data = current_draw_data->uniform_data;
-	uniform_data->view = *view; 
+	uniform_data->view = *view;
 	uniform_data->projection = *projection;
 
 	FOR_EACH_DRAW_LIST_TYPE(draw_type_idx,
@@ -339,10 +339,10 @@ typedef struct DebugDrawSphere
 {
 	Vec3 center;
 	Quat orientation;
-	f32 radius;
+	real radius;
 	i32 latitudes;
 	i32 longitudes;
-	Vec4 color;
+	GpuVec4 color;
 	DebugDrawType draw_type;
 	bool shade;
 } DebugDrawSphere;
@@ -352,70 +352,44 @@ void debug_draw_sphere(DebugDrawContext* debug_draw_context, const DebugDrawSphe
 	// Get the correct draw list based on our draw type
 	DebugDrawList* draw_list = debug_draw_get_current_draw_list(debug_draw_context, debug_draw_sphere->draw_type);
 
-	const Mat3 orientation_matrix = quat_to_mat3(debug_draw_sphere->orientation);
+	const GpuMat3 orientation_matrix = gpu_mat3(quat_to_mat3(debug_draw_sphere->orientation));
 
 	//Figure out where our indices should start
 	const u32 index_offset = sb_count(draw_list->vertices);
 
-	const Vec3 sphere_center = debug_draw_sphere->center;
-	const f32 radius = debug_draw_sphere->radius;
+	const GpuVec3 center = gpu_vec3(debug_draw_sphere->center);
+	const f32 radius = real_to_f32(debug_draw_sphere->radius);
 	const i32 latitudes = MAX(2, debug_draw_sphere->latitudes);
 	const i32 longitudes = MAX(3, debug_draw_sphere->longitudes);
+	const f32 pi = 3.14159265358979323846f;
+	const f32 delta_longitude = 2.0f * pi / longitudes;
 
-	f32 delta_latitude = PI / (f32) latitudes;
-	f32 delta_longitude = 2.0f * PI / (f32) longitudes;
-	
 	for (i32 i = 0; i <= latitudes; ++i)
 	{
-		f32 latitude_angle = PI / 2.0f - i * delta_latitude;	/* Starting -pi/2 to pi/2 */
-		f32 xz = radius * cosf(latitude_angle);				/* r * cos(phi) */
-		f32 y = radius * sinf(latitude_angle);				/* r * sin(phi )*/
+		const f32 v = (f32)i / latitudes;
+		const f32 latitude = (0.5f - v) * pi;
+		const f32 cos_lat = cosf(latitude);
+		const f32 sin_lat = sinf(latitude);
+		GpuVec4 color = debug_draw_sphere->color;
+		if (debug_draw_sphere->shade)
+		{
+			const f32 brightness = 0.25f + v * v;
+			color.x *= brightness;
+			color.y *= brightness;
+			color.z *= brightness;
+		}
 
-		/*
-			* We add (latitudes + 1) vertices per longitude because of equator,
-			* the North pole and South pole are not counted here, as they overlap.
-			* The first and last vertices have same position and normal, but
-			* different tex coords.
-		*/
 		for (i32 j = 0; j <= longitudes; ++j)
 		{
-			f32 longitude_angle = j * delta_longitude;
-
-			DebugDrawVertex vertex = {};
-
-			Vec3 local_position = vec3_zero;		
-			local_position.x += xz * cosf(longitude_angle);	
-			local_position.y += y;
-			local_position.z += xz * sinf(longitude_angle);		/* z = r * sin(phi) */
-			local_position = mat3_mul_vec3(orientation_matrix, local_position);
-
-			Vec3 world_position = vec3_add(sphere_center, local_position);
-
-			vertex.position = vec4_from_vec3(world_position, 1.0);
-
-
-			Vec3 local_normal = vec3_scale(local_position, 1.0f / radius);
-			Vec3 world_normal = mat3_mul_vec3(orientation_matrix, local_normal);
-			vertex.normal = vec4_from_vec3(world_normal, 0.0f);
-
-			// 4. SEAMLESS COLORING (x,y,z,w)
-			f32 u = (f32)j / (f32)longitudes; 
-			f32 v = (f32)i / (f32)latitudes;
-
-			//FCS TODO:
-			//vertex.uv.x = u;
-			//vertex.uv.y = v;
-
-			vertex.color = debug_draw_sphere->color;
-			if (debug_draw_sphere->shade)
-			{
-				f32 brightness = 0.25f + pow(v, 2.0f);
-				//f32 brightness = i % (latitudes / 2);
-				vertex.color.x *= brightness;
-				vertex.color.y *= brightness;
-				vertex.color.z *= brightness;
-			}
-
+			const f32 longitude = j * delta_longitude;
+			const GpuVec3 unit = {cos_lat * cosf(longitude), sin_lat, cos_lat * sinf(longitude)};
+			const GpuVec3 direction = gpu_mat3_mul_vec3(orientation_matrix, unit);
+			const GpuVec3 position = gpu_vec3_add(center, gpu_vec3_scale(direction, radius));
+			const DebugDrawVertex vertex = {
+				.position = gpu_vec4_from_vec3(position, 1.0f),
+				.normal = gpu_vec4_from_vec3(gpu_mat3_mul_vec3(orientation_matrix, direction), 0.0f),
+				.color = color,
+			};
 			sb_push(draw_list->vertices, vertex);
 		}
 	}
@@ -457,7 +431,7 @@ typedef struct DebugDrawBox
 	Vec3 center;
 	Quat orientation;
 	Vec3 half_extents;
-	Vec4 color;
+	GpuVec4 color;
 	DebugDrawType draw_type;
 	bool shade;
 } DebugDrawBox;
@@ -467,51 +441,47 @@ void debug_draw_box(DebugDrawContext* debug_draw_context, const DebugDrawBox* de
     // Get the correct draw list based on our draw type
     DebugDrawList* draw_list = debug_draw_get_current_draw_list(debug_draw_context, debug_draw_box->draw_type);
 
-    const Mat3 orientation_matrix = quat_to_mat3(debug_draw_box->orientation);
-    const Vec3 center = debug_draw_box->center;
-    const Vec3 half_extents = debug_draw_box->half_extents;
-    const Vec4 color = debug_draw_box->color;
+    const GpuMat3 orientation_matrix = gpu_mat3(quat_to_mat3(debug_draw_box->orientation));
+    const GpuVec3 center = gpu_vec3(debug_draw_box->center);
+    const GpuVec3 half_extents = gpu_vec3(debug_draw_box->half_extents);
+    const GpuVec4 color = debug_draw_box->color;
 
     // Calculate the 8 corners of the box in local space
-    Vec3 local_corners[8] = {
-        {-half_extents.x, -half_extents.y, -half_extents.z},
-        { half_extents.x, -half_extents.y, -half_extents.z},
-        { half_extents.x,  half_extents.y, -half_extents.z},
-        {-half_extents.x,  half_extents.y, -half_extents.z},
-        {-half_extents.x, -half_extents.y,  half_extents.z},
-        { half_extents.x, -half_extents.y,  half_extents.z},
-        { half_extents.x,  half_extents.y,  half_extents.z},
-        {-half_extents.x,  half_extents.y,  half_extents.z},
+    GpuVec3 local_corners[8] = {
+        { -half_extents.x, -half_extents.y, -half_extents.z },
+        {           half_extents.x,  -half_extents.y, -half_extents.z },
+        {           half_extents.x,            half_extents.y,  -half_extents.z },
+        { -half_extents.x,           half_extents.y,  -half_extents.z },
+        { -half_extents.x, -half_extents.y,           half_extents.z  },
+        {           half_extents.x,  -half_extents.y,           half_extents.z  },
+        {           half_extents.x,            half_extents.y,            half_extents.z  },
+        { -half_extents.x,           half_extents.y,            half_extents.z  },
     };
 
     // Transform corners to world space
-    Vec3 world_corners[8];
+    GpuVec3 world_corners[8];
     for (i32 i = 0; i < 8; ++i)
     {
-        world_corners[i] = mat3_mul_vec3(orientation_matrix, local_corners[i]);
-        world_corners[i] = vec3_add(center, world_corners[i]);
+        world_corners[i] = gpu_mat3_mul_vec3(orientation_matrix, local_corners[i]);
+        world_corners[i] = gpu_vec3_add(center, world_corners[i]);
     }
 
     // Calculate normals for each face (in world space)
-    Vec3 face_normals[6] = {
-        { 0.0f,  0.0f, -1.0f}, // front
-        { 0.0f,  0.0f,  1.0f}, // back
-        {-1.0f,  0.0f,  0.0f}, // left
-        { 1.0f,  0.0f,  0.0f}, // right
-        { 0.0f, -1.0f,  0.0f}, // bottom
-        { 0.0f,  1.0f,  0.0f}, // top
+    GpuVec3 face_normals[6] = {
+        { 0,    0,    -1 }, // front
+        { 0,    0,    1     }, // back
+        { -1, 0,    0    }, // left
+        { 1,     0,    0    }, // right
+        { 0,    -1, 0    }, // bottom
+        { 0,    1,     0    }, // top
     };
     for (i32 i = 0; i < 6; ++i)
     {
-        face_normals[i] = mat3_mul_vec3(orientation_matrix, face_normals[i]);
+        face_normals[i] = gpu_mat3_mul_vec3(orientation_matrix, face_normals[i]);
     }
 
     // Figure out where our indices should start
     u32 index_offset = sb_count(draw_list->vertices);
-
-    // Add vertices for each face (2 triangles per face)
-    const u32 indices_per_face = 6;
-    const u32 vertices_per_face = 4;
 
     // Face order: front, back, left, right, bottom, top
     const u32 face_corner_indices[6][4] = {
@@ -525,12 +495,22 @@ void debug_draw_box(DebugDrawContext* debug_draw_context, const DebugDrawBox* de
 
     for (i32 face = 0; face < 6; ++face)
     {
+        GpuVec4 face_color = color;
+        if (debug_draw_box->shade)
+        {
+            const f32 nsum = face_normals[face].x + face_normals[face].y + face_normals[face].z;
+            const f32 brightness = 0.25f + 0.75f * fabsf(nsum) / 3.0f;
+            face_color.x *= brightness;
+            face_color.y *= brightness;
+            face_color.z *= brightness;
+        }
+
         for (i32 i = 0; i < 4; ++i)
         {
-            DebugDrawVertex vertex = {};
-            vertex.position = vec4_from_vec3(world_corners[face_corner_indices[face][i]], 1.0f);
-            vertex.normal = vec4_from_vec3(face_normals[face], 0.0f);
-            vertex.color = color;
+            DebugDrawVertex vertex = {0};
+            vertex.position = gpu_vec4_from_vec3(world_corners[face_corner_indices[face][i]], 1);
+            vertex.normal = gpu_vec4_from_vec3(face_normals[face], 0);
+            vertex.color = face_color;
             sb_push(draw_list->vertices, vertex);
         }
 
@@ -542,19 +522,6 @@ void debug_draw_box(DebugDrawContext* debug_draw_context, const DebugDrawBox* de
         sb_push(draw_list->indices, index_offset + 2);
         sb_push(draw_list->indices, index_offset + 3);
         index_offset += 4;
-    }
-
-    // Optional: Apply shading if enabled
-    if (debug_draw_box->shade)
-    {
-        const u32 num_vertices = sb_count(draw_list->vertices);
-        for (u32 i = index_offset - 24; i < num_vertices; ++i)
-        {
-            f32 brightness = 0.25f + 0.75f * fabs((draw_list->vertices)[i].normal.x + (draw_list->vertices)[i].normal.y + (draw_list->vertices)[i].normal.z) / 3.0f;
-            (draw_list->vertices)[i].color.x *= brightness;
-            (draw_list->vertices)[i].color.y *= brightness;
-            (draw_list->vertices)[i].color.z *= brightness;
-        }
     }
 }
 
@@ -569,7 +536,7 @@ typedef struct DebugDrawMesh
 	i32* indices;
 	i32 num_indices;
 
-	Vec4 color;
+	GpuVec4 color;
 	DebugDrawType draw_type;
 	bool shade;
 } DebugDrawMesh;
@@ -578,20 +545,19 @@ void debug_draw_mesh(DebugDrawContext* debug_draw_context, const DebugDrawMesh* 
 {
     DebugDrawList* draw_list = debug_draw_get_current_draw_list(debug_draw_context, debug_draw_mesh->draw_type);
 
-	const Mat3 orientation_matrix = quat_to_mat3(debug_draw_mesh->orientation);
+	const GpuMat3 orientation_matrix = gpu_mat3(quat_to_mat3(debug_draw_mesh->orientation));
 
+    const GpuVec3 center = gpu_vec3(debug_draw_mesh->center);
     u32 index_offset = sb_count(draw_list->vertices);
 
 	for (i32 v = 0; v < debug_draw_mesh->num_vertex_positions; ++v)
 	{
-		DebugDrawVertex vertex = {};
-		Vec3 position = debug_draw_mesh->vertex_positions[v];
-		position = mat3_mul_vec3(orientation_matrix, position);
-		position = vec3_add(position, debug_draw_mesh->center);
-
-		vertex.position = vec4_from_vec3(position, 1.0f);
-		//vertex.normal = vec4_from_vec3(face_normals[face], 0.0f);
-		vertex.normal = vec4_from_vec3(vec3_normalize(vec3_sub(position, debug_draw_mesh->center)), 0.0f);
+		DebugDrawVertex vertex = {0};
+		const GpuVec3 offset = gpu_mat3_mul_vec3(orientation_matrix, gpu_vec3(debug_draw_mesh->vertex_positions[v]));
+		const f32 length = hypotf(hypotf(offset.x, offset.y), offset.z);
+		const GpuVec3 normal = length > 0.0f ? gpu_vec3_scale(offset, 1.0f / length) : offset;
+		vertex.position = gpu_vec4_from_vec3(gpu_vec3_add(center, offset), 1.0f);
+		vertex.normal = gpu_vec4_from_vec3(normal, 0.0f);
 		vertex.color = debug_draw_mesh->color;
 		sb_push(draw_list->vertices, vertex);	
 	}

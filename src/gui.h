@@ -2,7 +2,8 @@
 
 #include "stretchy_buffer.h"
 #include "basic_types.h"
-#include "math/math_lib.h"
+#include "math/basic_math.h"
+#include "math/float_vec.h"
 #include "truetype.h"
 
 /*
@@ -34,9 +35,9 @@ typedef enum GuiDrawMode
 
 typedef struct GuiVert
 {
-    Vec2 position;
-    Vec2 uv;
-    Vec4 color;
+    GpuVec2 position;
+    GpuVec2 uv;
+    GpuVec4 color;
     i32 draw_mode;   // GuiDrawMode
     u32 glyph_index; // Codepoint, for GUI_DRAW_MODE_GLYPH
 	u32 padding[2];
@@ -45,7 +46,7 @@ typedef struct GuiVert
 // Per-codepoint glyph record for Slug text rendering. Must match GuiGlyph in the gui shaders (std430).
 typedef struct GuiGlyph
 {
-    Vec4 bounds;     // x_min, y_min, x_max, y_max in font units
+    GpuVec4 bounds;     // x_min, y_min, x_max, y_max in font units
     u32 band_offset; // Index of the glyph's first band header in TTFFont.band_data
     u32 band_count;  // Bands per direction
     u32 padding[2];
@@ -55,8 +56,8 @@ _Static_assert(sizeof(TTFCurve) == 24, "TTFCurve must match its std430 layout in
 
 typedef struct GuiRect
 {
-    Vec2 position;
-    Vec2 size;
+    GpuVec2 position;
+    GpuVec2 size;
     u32 z_order;
 } GuiRect;
 
@@ -81,8 +82,8 @@ typedef struct GuiWindow
 
 typedef struct GuiFrameState
 {
-    Vec2 screen_size;
-    Vec2 mouse_pos;
+    GpuVec2 screen_size;
+    GpuVec2 mouse_pos;
     bool mouse_buttons[3];
     sbuffer(GuiWindow) open_windows; // FCS TODO: Store all active window data (can check if is_moving or is_resizing)
 } GuiFrameState;
@@ -122,9 +123,9 @@ typedef enum GuiAlignment
 
 typedef struct GuiButtonStyleArgs
 {
-    Vec4 released_color;
-    Vec4 hovered_color;
-    Vec4 held_color;
+    GpuVec4 released_color;
+    GpuVec4 hovered_color;
+    GpuVec4 held_color;
     GuiAlignment text_alignment;
     f32 text_padding;
 } GuiButtonStyleArgs;
@@ -137,7 +138,7 @@ static const GuiButtonStyleArgs default_button_style = {
     .text_padding = 15.0f,
 };
 
-Vec4 gui_style_get_button_color(const GuiButtonStyleArgs* const in_style_args, const GuiClickState in_click_state)
+GpuVec4 gui_style_get_button_color(const GuiButtonStyleArgs* const in_style_args, const GuiClickState in_click_state)
 {
     switch (in_click_state)
     {
@@ -163,7 +164,7 @@ bool gui_load_font(const char* filename, GuiFont* out_font)
     return ttf_init(&out_font->ttf_font, filename);
 }
 
-bool gui_rect_intersects_point(const GuiRect in_rect, const Vec2 in_point)
+bool gui_rect_intersects_point(const GuiRect in_rect, const GpuVec2 in_point)
 {
     return in_point.x >= in_rect.position.x
 		&& in_point.x <= in_rect.position.x + in_rect.size.x
@@ -171,7 +172,7 @@ bool gui_rect_intersects_point(const GuiRect in_rect, const Vec2 in_point)
 		&& in_point.y <= in_rect.position.y + in_rect.size.y;
 }
 
-GuiRect gui_rect_scale(const GuiRect in_rect, const Vec2 in_scale)
+GuiRect gui_rect_scale(const GuiRect in_rect, const GpuVec2 in_scale)
 {
     return (GuiRect){
         .position =
@@ -189,8 +190,8 @@ GuiRect gui_rect_scale(const GuiRect in_rect, const Vec2 in_scale)
 void gui_init(GuiContext* out_context)
 {
     GuiFrameState default_frame_state = {
-        .screen_size = vec2_new(1920, 1080),
-        .mouse_pos = vec2_new(0, 0),
+        .screen_size = gpu_vec2_new(1920, 1080),
+        .mouse_pos = gpu_vec2_new(0, 0),
         .mouse_buttons = {false, false, false},
         .open_windows = NULL,
     };
@@ -231,6 +232,12 @@ void gui_begin_frame(GuiContext* const in_context, GuiFrameState frame_state)
     // TODO: don't realloc these arrays each frame, need sb_reset that clears count but not capacity
     sb_free(in_context->draw_data.vertices);
     sb_free(in_context->draw_data.indices);
+}
+
+static GpuVec2 gui_inverse_screen_size(const GuiContext* context)
+{
+    const GpuVec2 size = context->frame_state.screen_size;
+    return gpu_vec2_new(1.0f / size.x, 1.0f / size.y);
 }
 
 GuiRect gui_make_fullscreen_rect(const GuiContext* const in_context, const u32 in_z_order)
@@ -287,14 +294,14 @@ void gui_draw_quad(GuiDrawData* const in_draw_data, GuiVert vertices[4])
 /* Currently takes in screen-space coordinates (i.e in pixels) and converts to [0,1] range where (0,0) is top-left and
 
  * * (1,1) is bottom right */
-void gui_draw_box_ex(GuiDrawData* const in_draw_data, const GuiRect* const in_rect, const Vec4* const in_color, const GuiRect* const in_uv_rect,
+void gui_draw_box_ex(GuiDrawData* const in_draw_data, const GuiRect* const in_rect, const GpuVec4* const in_color, const GuiRect* const in_uv_rect,
     const GuiDrawMode in_draw_mode, const u32 in_glyph_index)
 {
-    const Vec2 position = in_rect->position;
-    const Vec2 size = in_rect->size;
+    const GpuVec2 position = in_rect->position;
+    const GpuVec2 size = in_rect->size;
 
-    const Vec2 uv_start = in_uv_rect ? in_uv_rect->position : vec2_new(-1, -1);
-    const Vec2 uv_size = in_uv_rect ? in_uv_rect->size : vec2_new(0, 0);
+    const GpuVec2 uv_start = in_uv_rect ? in_uv_rect->position : gpu_vec2_new(-1, -1);
+    const GpuVec2 uv_size = in_uv_rect ? in_uv_rect->size : gpu_vec2_new(0, 0);
 
     gui_draw_quad(in_draw_data, 
 		(GuiVert[4]){
@@ -306,22 +313,22 @@ void gui_draw_box_ex(GuiDrawData* const in_draw_data, const GuiRect* const in_re
 				.glyph_index = in_glyph_index,
 			},
 			(GuiVert){
-				.position = vec2_add(position, vec2_new(size.x, 0)),
-				.uv = vec2_add(uv_start, vec2_new(uv_size.x, 0)),
+				.position = gpu_vec2_add(position, gpu_vec2_new(size.x, 0)),
+				.uv = gpu_vec2_add(uv_start, gpu_vec2_new(uv_size.x, 0)),
 				.color = *in_color,
 				.draw_mode = in_draw_mode,
 				.glyph_index = in_glyph_index,
 			},
 			(GuiVert){
-				.position = vec2_add(position, vec2_new(0, size.y)),
-				.uv = vec2_add(uv_start, vec2_new(0, uv_size.y)),
+				.position = gpu_vec2_add(position, gpu_vec2_new(0, size.y)),
+				.uv = gpu_vec2_add(uv_start, gpu_vec2_new(0, uv_size.y)),
 				.color = *in_color,
 				.draw_mode = in_draw_mode,
 				.glyph_index = in_glyph_index,
 			},
 			(GuiVert){
-				.position = vec2_add(position, size),
-				.uv = vec2_add(uv_start, uv_size),
+				.position = gpu_vec2_add(position, size),
+				.uv = gpu_vec2_add(uv_start, uv_size),
 				.color = *in_color,
 				.draw_mode = in_draw_mode,
 				.glyph_index = in_glyph_index,
@@ -330,12 +337,12 @@ void gui_draw_box_ex(GuiDrawData* const in_draw_data, const GuiRect* const in_re
 	);
 }
 
-void gui_draw_box(GuiDrawData* const in_draw_data, const GuiRect* const in_rect, const Vec4* const in_color)
+void gui_draw_box(GuiDrawData* const in_draw_data, const GuiRect* const in_rect, const GpuVec4* const in_color)
 {
     gui_draw_box_ex(in_draw_data, in_rect, in_color, NULL, GUI_DRAW_MODE_SOLID, 0);
 }
 
-Vec2 recursive_bezier(const f32 t, const u32 num_points, const Vec2* in_points)
+GpuVec2 recursive_bezier(const f32 t, const u32 num_points, const GpuVec2* in_points)
 {
     assert(num_points > 0);
 
@@ -344,11 +351,11 @@ Vec2 recursive_bezier(const f32 t, const u32 num_points, const Vec2* in_points)
     case 1:
         return in_points[0];
     default:
-        return vec2_lerp(t, recursive_bezier(t, num_points - 1, in_points), recursive_bezier(t, num_points - 1, in_points + 1));
+        return gpu_vec2_lerp(t, recursive_bezier(t, num_points - 1, in_points), recursive_bezier(t, num_points - 1, in_points + 1));
     }
 }
 
-Vec2 recursive_bezier_deriv(const f32 t, const u32 num_points, const Vec2* in_points)
+GpuVec2 recursive_bezier_deriv(const f32 t, const u32 num_points, const GpuVec2* in_points)
 {
     assert(num_points > 0);
 
@@ -356,20 +363,27 @@ Vec2 recursive_bezier_deriv(const f32 t, const u32 num_points, const Vec2* in_po
     {
     case 1:
         {
-            return vec2_new(0.0f, 0.0f);
+            return gpu_vec2_new(0.0f, 0.0f);
         }
     default:
         {
-            const Vec2 left = recursive_bezier(t, num_points - 1, in_points);
-            const Vec2 right = recursive_bezier(t, num_points - 1, in_points + 1);
-            return vec2_scale(vec2_sub(left, right), num_points);
+            const GpuVec2 left = recursive_bezier(t, num_points - 1, in_points);
+            const GpuVec2 right = recursive_bezier(t, num_points - 1, in_points + 1);
+            return gpu_vec2_scale(gpu_vec2_sub(left, right), num_points);
         }
     }
 }
 
+static GpuVec2 gui_bezier_normal(GpuVec2 tangent)
+{
+    const f32 length = hypotf(tangent.x, tangent.y);
+    if (length == 0.0f) { return (GpuVec2){0}; }
+    return gpu_vec2_new(tangent.y / length, -tangent.x / length);
+}
+
 /* points and width in pixels, in_inv_screen_size converts the final verts to [0,1] range */
-void gui_draw_bezier(GuiDrawData* const in_draw_data, const u32 num_points, Vec2* points, const u32 num_samples, const Vec4 color, const f32 width,
-    const Vec2 in_inv_screen_size)
+void gui_draw_bezier(GuiDrawData* const in_draw_data, const u32 num_points, GpuVec2* points, const u32 num_samples, const GpuVec4 color, const f32 width,
+    const GpuVec2 in_inv_screen_size)
 {
     assert(num_points > 0);
     assert(num_samples > 0);
@@ -382,25 +396,25 @@ void gui_draw_bezier(GuiDrawData* const in_draw_data, const u32 num_points, Vec2
     {
         const f32 next_t = current_t + step_amount;
 
-        const Vec2 current_pos = recursive_bezier(current_t, num_points, points);
-        const Vec2 next_pos = recursive_bezier(next_t, num_points, points);
+        const GpuVec2 current_pos = recursive_bezier(current_t, num_points, points);
+        const GpuVec2 next_pos = recursive_bezier(next_t, num_points, points);
 
-        const Vec2 current_tangent = recursive_bezier_deriv(current_t, num_points, points);
-        const Vec2 next_tangent = recursive_bezier_deriv(next_t, num_points, points);
+        const GpuVec2 current_tangent = recursive_bezier_deriv(current_t, num_points, points);
+        const GpuVec2 next_tangent = recursive_bezier_deriv(next_t, num_points, points);
 
-        const Vec2 current_normal = vec2_normalize(vec2_rotate(current_tangent, degrees_to_radians(-90)));
-        const Vec2 next_normal = vec2_normalize(vec2_rotate(next_tangent, degrees_to_radians(-90)));
+        const GpuVec2 current_normal = gui_bezier_normal(current_tangent);
+        const GpuVec2 next_normal = gui_bezier_normal(next_tangent);
 
-        const Vec2 invalid_uv = vec2_new(-1, -1);
+        const GpuVec2 invalid_uv = gpu_vec2_new(-1, -1);
 
-        Vec2 pos_a = vec2_add(current_pos, vec2_scale(current_normal, width));
-        Vec2 pos_b = vec2_add(current_pos, vec2_scale(current_normal, -width));
+        GpuVec2 pos_a = gpu_vec2_add(current_pos, gpu_vec2_scale(current_normal, width));
+        GpuVec2 pos_b = gpu_vec2_add(current_pos, gpu_vec2_scale(current_normal, -width));
 
-        Vec2 pos_c = vec2_add(next_pos, vec2_scale(next_normal, width));
-        Vec2 pos_d = vec2_add(next_pos, vec2_scale(next_normal, -width));
+        GpuVec2 pos_c = gpu_vec2_add(next_pos, gpu_vec2_scale(next_normal, width));
+        GpuVec2 pos_d = gpu_vec2_add(next_pos, gpu_vec2_scale(next_normal, -width));
 
         // Normalize after offsetting: [0,1] space is non-uniformly scaled, so normals computed there aren't perpendicular on screen
-        Vec2* const quad_positions[] = {&pos_a, &pos_b, &pos_c, &pos_d};
+        GpuVec2* const quad_positions[] = {&pos_a, &pos_b, &pos_c, &pos_d};
         for (u32 i = 0; i < 4; ++i)
         {
             quad_positions[i]->x *= in_inv_screen_size.x;
@@ -432,14 +446,14 @@ void gui_draw_bezier(GuiDrawData* const in_draw_data, const u32 num_points, Vec2
 			}
 		);
 
-        current_t += step_amount;
+        current_t = next_t;
     }
 }
 
 /* Same as above, but in screen-space */
-void gui_bezier(GuiContext* const in_context, const u32 num_points, Vec2* points, const u32 num_samples, const Vec4 color, const f32 width)
+void gui_bezier(GuiContext* const in_context, const u32 num_points, GpuVec2* points, const u32 num_samples, const GpuVec4 color, const f32 width)
 {
-    gui_draw_bezier(&in_context->draw_data, num_points, points, num_samples, color, width, f32_div_vec2(1.0f, in_context->frame_state.screen_size));
+    gui_draw_bezier(&in_context->draw_data, num_points, points, num_samples, color, width, gui_inverse_screen_size(in_context));
 }
 
 // TODO: Add GuiTextStyleArgs (replace GuiAlignment arg (GuiAlignment should live in style args))
@@ -494,6 +508,7 @@ void gui_make_text(GuiContext* const in_context, const char* in_text, const GuiR
     // Each quad is the glyph's box grown by half a pixel so edge pixels with partial coverage still get shaded
     const f32 dilation_px = 0.5f;
     const f32 dilation_units = dilation_px / scale;
+    const GpuVec2 inv_screen_size = gui_inverse_screen_size(in_context);
     for (size_t i = 0; i < num_chars; ++i)
     {
         const u8 current_char = (u8)in_text[i];
@@ -516,7 +531,7 @@ void gui_make_text(GuiContext* const in_context, const char* in_text, const GuiR
                     .position = { pen_x + outline->x_min * scale - dilation_px, baseline_y - outline->y_max * scale - dilation_px },
                     .size = { width_units * scale + 2.0f * dilation_px, height_units * scale + 2.0f * dilation_px },
                 },
-                f32_div_vec2(1.0f, in_context->frame_state.screen_size));
+                inv_screen_size);
 
             // Same box in font units. Font space is y-up, so the top of the quad is y_max.
             const GuiRect glyph_rect = {
@@ -524,7 +539,7 @@ void gui_make_text(GuiContext* const in_context, const char* in_text, const GuiR
                 .size = { width_units + 2.0f * dilation_units, -(height_units + 2.0f * dilation_units) },
             };
 
-            const Vec4 text_color = vec4_new(1, 1, 1, 1); // TODO: arg
+            const GpuVec4 text_color = (GpuVec4){1, 1, 1, 1}; // TODO: arg
             gui_draw_box_ex(&in_context->draw_data, &box_rect, &text_color, &glyph_rect, GUI_DRAW_MODE_GLYPH, current_char);
         }
 
@@ -532,7 +547,7 @@ void gui_make_text(GuiContext* const in_context, const char* in_text, const GuiR
     }
 }
 
-void gui_text(GuiContext* const in_context, const char* in_text, Vec2 position, Vec2 size, GuiAlignment alignment)
+void gui_text(GuiContext* const in_context, const char* in_text, GpuVec2 position, GpuVec2 size, GuiAlignment alignment)
 {
     gui_make_text(in_context, in_text,
         &(GuiRect){
@@ -591,9 +606,9 @@ GuiClickState gui_make_button(
 
     if (in_style_args)
     {
-        Vec4 button_color = gui_style_get_button_color(in_style_args, out_click_state);
+        GpuVec4 button_color = gui_style_get_button_color(in_style_args, out_click_state);
 
-        const GuiRect normalized_draw_rect = gui_rect_scale(*in_draw_rect, f32_div_vec2(1.0, in_context->frame_state.screen_size));
+        const GuiRect normalized_draw_rect = gui_rect_scale(*in_draw_rect, gui_inverse_screen_size(in_context));
         gui_draw_box(&in_context->draw_data, &normalized_draw_rect, &button_color);
 
         GuiRect text_rect = *in_draw_rect;
@@ -605,9 +620,9 @@ GuiClickState gui_make_button(
     return out_click_state;
 }
 
-GuiClickState gui_button(GuiContext* const in_context, const char* in_label, Vec2 in_position, const Vec2 in_size)
+GuiClickState gui_button(GuiContext* const in_context, const char* in_label, GpuVec2 in_position, const GpuVec2 in_size)
 {
-    const Vec2 current_mouse_pos = in_context->frame_state.mouse_pos;
+    const GpuVec2 current_mouse_pos = in_context->frame_state.mouse_pos;
     const GuiRect rect = {
         .position = in_position,
         .size = in_size,
@@ -615,7 +630,14 @@ GuiClickState gui_button(GuiContext* const in_context, const char* in_label, Vec
     return gui_make_button(in_context, in_label, &rect, &rect, &default_button_style, true);
 }
 
-GuiClickState gui_make_slider_f32(GuiContext* const in_context, f32* const data_ptr, const Vec2 in_slider_bounds, const char* in_label, const GuiRect* const in_rect, const bool is_active)
+static f32 gui_remap_clamped(f32 x, f32 lo, f32 hi, f32 out_lo, f32 out_hi)
+{
+    if (lo == hi) { return out_lo; }
+    const f32 t = CLAMP((x - lo) / (hi - lo), 0.0f, 1.0f);
+    return (1.0f - t) * out_lo + t * out_hi;
+}
+
+GuiClickState gui_make_slider_f32(GuiContext* const in_context, f32* const data_ptr, const GpuVec2 in_slider_bounds, const char* in_label, const GuiRect* const in_rect, const bool is_active)
 {
 
     GuiButtonStyleArgs slider_button_style = default_button_style;
@@ -625,11 +647,11 @@ GuiClickState gui_make_slider_f32(GuiContext* const in_context, f32* const data_
     if (clicked_state == GUI_HELD)
     {
         const f32 current_mouse_x = in_context->frame_state.mouse_pos.x;
-        const f32 new_value = remap_clamped((current_mouse_x - in_rect->position.x) / in_rect->size.x, 0.0, 1.0, in_slider_bounds.x, in_slider_bounds.y);
+        const f32 new_value = gui_remap_clamped((current_mouse_x - in_rect->position.x) / in_rect->size.x, 0.0, 1.0, in_slider_bounds.x, in_slider_bounds.y);
         *data_ptr = new_value;
     }
 
-    const f32 current_percent = remap_clamped(*data_ptr, in_slider_bounds.x, in_slider_bounds.y, 0.0, 1.0);
+    const f32 current_percent = gui_remap_clamped(*data_ptr, in_slider_bounds.x, in_slider_bounds.y, 0.0, 1.0);
     const f32 filled_width = in_rect->size.x * current_percent;
     GuiRect normalized_filled_rect = gui_rect_scale(
         (GuiRect){
@@ -640,15 +662,15 @@ GuiClickState gui_make_slider_f32(GuiContext* const in_context, f32* const data_
                     .y = in_rect->size.y,
                 },
         },
-        f32_div_vec2(1.0, in_context->frame_state.screen_size));
+        gui_inverse_screen_size(in_context));
 
     const GuiButtonStyleArgs slider_filled_style = {
         .released_color = default_button_style.hovered_color,
-        .hovered_color = vec4_lerp(0.5, default_button_style.hovered_color, default_button_style.held_color),
+        .hovered_color = gpu_vec4_lerp(0.5, default_button_style.hovered_color, default_button_style.held_color),
         .held_color = default_button_style.held_color,
     };
 
-    const Vec4 slider_filled_color = gui_style_get_button_color(&slider_filled_style, clicked_state);
+    const GpuVec4 slider_filled_color = gui_style_get_button_color(&slider_filled_style, clicked_state);
     gui_draw_box(&in_context->draw_data, &normalized_filled_rect, &slider_filled_color);
 
     // Draw label and current value text
@@ -661,7 +683,7 @@ GuiClickState gui_make_slider_f32(GuiContext* const in_context, f32* const data_
     return clicked_state;
 }
 
-GuiClickState gui_slider_f32(GuiContext* const in_context, f32* const data_ptr, const Vec2 in_slider_bounds, const char* in_label, const Vec2 in_position, const Vec2 in_size)
+GuiClickState gui_slider_f32(GuiContext* const in_context, f32* const data_ptr, const GpuVec2 in_slider_bounds, const char* in_label, const GpuVec2 in_position, const GpuVec2 in_size)
 {
     return gui_make_slider_f32(in_context, data_ptr, in_slider_bounds, in_label,
         &(GuiRect){
@@ -678,9 +700,15 @@ static const f32 window_row_height = 35.0f;
 static const f32 min_window_width = 50.0f;
 static const f32 window_scrollbar_width = 20.0f;
 static const f32 window_scrollbar_height = 40.0f;
-static const Vec2 window_resize_control_size = {15.f, 15.f};
-static const Vec4 window_color = {.2, .2, .2, .9};
+static const GpuVec2 window_resize_control_size = {15.f, 15.f};
+static const GpuVec4 window_color = {.2, .2, .2, .9};
 static const bool window_allow_overscroll = false;
+
+static u32 gui_visible_row_count(f32 height)
+{
+    const f32 available = fmaxf(0.0f, height - window_top_bar_height);
+    return (u32)(available / (window_row_height + window_row_padding_y));
+}
 
 // TODO: Window z-order ideas
 //  1. All windows in front of "free" controls
@@ -698,7 +726,7 @@ void gui_window_begin(GuiContext* const in_context, GuiWindow* const in_window)
         // Main window area
         if (in_window->is_expanded)
         {
-            const GuiRect normalized_window_rect = gui_rect_scale(*window_rect, f32_div_vec2(1.0, in_context->frame_state.screen_size));
+            const GuiRect normalized_window_rect = gui_rect_scale(*window_rect, gui_inverse_screen_size(in_context));
             gui_draw_box(&in_context->draw_data, &normalized_window_rect, &window_color);
         }
 
@@ -729,17 +757,17 @@ void gui_window_begin(GuiContext* const in_context, GuiWindow* const in_window)
             }
         }
 
-        Vec2 mouse_pos = in_context->frame_state.mouse_pos;
-        Vec2 prev_mouse_pos = in_context->prev_frame_state.mouse_pos;
-        Vec2 mouse_delta = vec2_sub(mouse_pos, prev_mouse_pos);
+        GpuVec2 mouse_pos = in_context->frame_state.mouse_pos;
+        GpuVec2 prev_mouse_pos = in_context->prev_frame_state.mouse_pos;
+        GpuVec2 mouse_delta = gpu_vec2_sub(mouse_pos, prev_mouse_pos);
 
         // Window moving
         if (in_window->is_movable)
         {
             const bool is_dragging_window = top_bar_click_state == GUI_HELD;
-            if (is_dragging_window && vec2_length_squared(mouse_delta) > 0.0f)
+            if (is_dragging_window && (mouse_delta.x != 0.0f || mouse_delta.y != 0.0f))
             {
-                window_rect->position = vec2_add(window_rect->position, mouse_delta);
+                window_rect->position = gpu_vec2_add(window_rect->position, mouse_delta);
                 // TODO: make sure top-bar is always slightly visible
                 in_window->is_moving = true;
             }
@@ -759,13 +787,12 @@ bool gui_window_compute_control_rect(GuiWindow* const in_window, GuiRect* out_re
 
         // FCS TODO: Scrolling math
         const u32 first_visible_index = (u32) in_window->scroll_amount;
-        // const f32 first_visible_offset 322_fractional(in_window->scroll_amount);
-        const u32 max_visible_controls = (in_window->window_rect.size.y - window_top_bar_height) / (window_row_height + window_row_padding_y);
+        const u32 max_visible_controls = gui_visible_row_count(in_window->window_rect.size.y);
         const u32 last_visible_index = first_visible_index + max_visible_controls;
 
         const GuiRect* const window_rect = &in_window->window_rect;
-        const Vec2 window_pos = window_rect->position;
-        const Vec2 window_size = window_rect->size;
+        const GpuVec2 window_pos = window_rect->position;
+        const GpuVec2 window_size = window_rect->size;
 
         // Need padding after first element as well, so add 1 to control index to account for that
         f32 y_offset = window_pos.y + window_top_bar_height + ((window_row_height) * (f32) control_index) + (window_row_padding_y * (f32) (control_index + 1));
@@ -807,7 +834,7 @@ GuiClickState gui_window_button(GuiContext* const in_context, GuiWindow* const i
     return out_click_state;
 }
 
-GuiClickState gui_window_slider_f32(GuiContext* const in_context, GuiWindow* const in_window, f32* const data_ptr, const Vec2 in_slider_bounds, const char* in_label)
+GuiClickState gui_window_slider_f32(GuiContext* const in_context, GuiWindow* const in_window, f32* const data_ptr, const GpuVec2 in_slider_bounds, const char* in_label)
 {
     GuiClickState out_click_state = GUI_RELEASED;
 
@@ -833,9 +860,9 @@ void gui_window_end(GuiContext* const in_context, GuiWindow* const in_window)
         {
             GuiRect* const window_rect = &in_window->window_rect;
 
-            Vec2 mouse_pos = in_context->frame_state.mouse_pos;
-            Vec2 prev_mouse_pos = in_context->prev_frame_state.mouse_pos;
-            Vec2 mouse_delta = vec2_sub(mouse_pos, prev_mouse_pos);
+            GpuVec2 mouse_pos = in_context->frame_state.mouse_pos;
+            GpuVec2 prev_mouse_pos = in_context->prev_frame_state.mouse_pos;
+            GpuVec2 mouse_delta = gpu_vec2_sub(mouse_pos, prev_mouse_pos);
 
             const f32 scroll_area_length = window_rect->size.y - window_top_bar_height - window_resize_control_size.y;
             const bool has_space_for_scrollbar = scroll_area_length > window_scrollbar_height;
@@ -843,14 +870,14 @@ void gui_window_end(GuiContext* const in_context, GuiWindow* const in_window)
             { // Scrollbar FCS TODO: only draw if we need to be able to scroll
 
                 // TODO: option to allow overscrolling
-                const u32 max_visible_controls = (window_rect->size.y - window_top_bar_height) / (window_row_height + window_row_padding_y);
-                const f32 max_scroll_amount = (f32) MAX(0, in_window->num_controls - (window_allow_overscroll ? 1 : max_visible_controls));
+                const u32 max_visible_controls = gui_visible_row_count(window_rect->size.y);
+                const f32 max_scroll_amount = (f32) MAX(0, (i32)in_window->num_controls - (window_allow_overscroll ? 1 : (i32)max_visible_controls));
                 in_window->scroll_amount = CLAMP(in_window->scroll_amount, 0.0, max_scroll_amount);
 
                 const f32 scrollbar_x = window_rect->position.x + window_rect->size.x - window_scrollbar_width;
                 const f32 scrollbar_y_min = window_rect->position.y + window_top_bar_height;
                 const f32 scrollbar_y_max = window_rect->position.y + window_rect->size.y - window_scrollbar_height - window_resize_control_size.y;
-                const f32 scrollbar_y = remap_clamped(in_window->scroll_amount, 0.0, max_scroll_amount, scrollbar_y_min, scrollbar_y_max);
+                const f32 scrollbar_y = gui_remap_clamped(in_window->scroll_amount, 0.0, max_scroll_amount, scrollbar_y_min, scrollbar_y_max);
 
                 const GuiRect scrollbar_draw_rect = {
                     .position =
@@ -873,14 +900,14 @@ void gui_window_end(GuiContext* const in_context, GuiWindow* const in_window)
                 {
                     // Compute dragged amount in window-space, and use that to recompute scroll_amount
                     const f32 new_scrollbar_y = scrollbar_draw_rect.position.y + mouse_delta.y;
-                    in_window->scroll_amount = remap_clamped(new_scrollbar_y, scrollbar_y_min, scrollbar_y_max, 0.0, max_scroll_amount);
+                    in_window->scroll_amount = gui_remap_clamped(new_scrollbar_y, scrollbar_y_min, scrollbar_y_max, 0.0, max_scroll_amount);
                 }
             }
 
             // Resize Control (bottom right)
             if (in_window->is_resizable)
             {
-                const Vec2 resize_control_position = vec2_sub(vec2_add(window_rect->position, window_rect->size), window_resize_control_size);
+                const GpuVec2 resize_control_position = gpu_vec2_sub(gpu_vec2_add(window_rect->position, window_rect->size), window_resize_control_size);
 
                 const GuiRect resize_control_rect = {
                     .position = resize_control_position,
@@ -891,7 +918,7 @@ void gui_window_end(GuiContext* const in_context, GuiWindow* const in_window)
                 in_window->is_resizing = gui_make_button(in_context, "", &resize_control_rect, &resize_control_rect, &default_button_style, !in_window->is_moving) == GUI_HELD;
                 if (in_window->is_resizing)
                 {
-                    window_rect->size = vec2_add(window_rect->size, mouse_delta);
+                    window_rect->size = gpu_vec2_add(window_rect->size, mouse_delta);
                     window_rect->size.x = MAX(min_window_width, window_rect->size.x);
                     window_rect->size.y = MAX(window_resize_control_size.y, window_rect->size.y);
 

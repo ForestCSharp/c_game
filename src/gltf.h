@@ -383,6 +383,18 @@ void json_copy_float_array(float* dst, const JsonArray* array, i32 count)
     }
 }
 
+void json_copy_real_array(real* dst, const JsonArray* array, i32 count)
+{
+    assert(count <= array->count);
+
+    for (i32 i = 0; i < count; ++i)
+    {
+        float value;
+        assert(json_value_as_float(json_array_get_value(array, i), &value));
+        dst[i] = real_from_f32(value);
+    }
+}
+
 // 	Convenience Functions Below
 //  the JsonObject and JsonArray getters return pointers
 //  TODO: the other value getters return true on success and set the output via
@@ -1129,17 +1141,17 @@ bool gltf_load_asset(const char* filename, GltfAsset* out_asset)
                     if (json_matrix)
                     {
 						node->transform.type = GLTF_TRANSFORM_TYPE_MATRIX; 
-                        json_copy_float_array((float*)node->transform.matrix.d, json_matrix, 16);
+                        json_copy_real_array((real*)node->transform.matrix.d, json_matrix, 16);
                     }
                     else
                     {
 						node->transform.type = GLTF_TRANSFORM_TYPE_TRS;
 
-                        Vec3 scale = {1.f, 1.f, 1.f};
+                        Vec3 scale = vec3_one;
                         const JsonArray* json_scale = json_object_get_array(json_node, "scale");
                         if (json_scale)
                         {
-                            json_copy_float_array((float*)&scale, json_scale, 3);
+                            json_copy_real_array((real*)&scale, json_scale, 3);
                         }
 						node->transform.scale = scale; 
 
@@ -1147,15 +1159,15 @@ bool gltf_load_asset(const char* filename, GltfAsset* out_asset)
                         const JsonArray* json_rotation = json_object_get_array(json_node, "rotation");
                         if (json_rotation)
                         {
-                            json_copy_float_array((float*)&rotation, json_rotation, 4);
+                            json_copy_real_array((real*)&rotation, json_rotation, 4);
                         }
 						node->transform.rotation = quat_normalize(rotation);
 
-						Vec3 translation = vec3_new(0.f, 0.f, 0.f);
+						Vec3 translation = vec3_zero;
                         const JsonArray* json_translation = json_object_get_array(json_node, "translation");
                         if (json_translation)
                         {
-                            json_copy_float_array((float*)&translation, json_translation, 3);
+                            json_copy_real_array((real*)&translation, json_translation, 3);
                         }
 						node->transform.translation = translation;
                     }

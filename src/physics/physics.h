@@ -17,7 +17,7 @@ typedef enum ShapeType
 
 typedef struct SphereShape
 {
-	f32 radius;
+	real radius;
 } SphereShape;
 
 enum { NUM_BOX_POINTS = 8 };
@@ -32,26 +32,26 @@ typedef struct BoxShape
 // creates a box from some arbitrary number of points by expanding a bounding box
 BoxShape box_shape_create(const Vec3 in_extents)
 {
-	const f32 w = in_extents.x;
-	const f32 h = in_extents.y;
-	const f32 d = in_extents.z;
+	const real w = in_extents.x;
+	const real h = in_extents.y;
+	const real d = in_extents.z;
 
 	Vec3 box_points[NUM_BOX_POINTS] = {
-		vec3_new(	-w,	-h, d),
-		vec3_new(	 w,	-h, d),
-		vec3_new(	-w,	 h,	d),
-		vec3_new(	 w,	 h,	d),
+		vec3_new(real_neg(w), real_neg(h), d),
+		vec3_new(          w,  real_neg(h), d),
+		vec3_new(real_neg(w),           h,  d),
+		vec3_new(          w,            h,  d),
 
-		vec3_new(	-w,	-h, -d),
-		vec3_new(	 w,	-h, -d),
-		vec3_new(	-w,	 h,	-d),
-		vec3_new(	 w,	 h,	-d),
+		vec3_new(real_neg(w), real_neg(h), real_neg(d)),
+		vec3_new(          w,  real_neg(h), real_neg(d)),
+		vec3_new(real_neg(w),           h,  real_neg(d)),
+		vec3_new(          w,            h,  real_neg(d)),
 	};
 
 	Bounds bounds = bounds_init();
 	bounds_expand_points(&bounds, box_points, ARRAY_COUNT(box_points));
 
-	const Vec3 center_of_mass = vec3_scale(vec3_add(bounds.min, bounds.max), 0.5f);
+	const Vec3 center_of_mass = vec3_scale(vec3_add(bounds.min, bounds.max), REAL_HALF);
 	
 	return (BoxShape) {
 		.points = {
@@ -121,48 +121,46 @@ Mat3 shape_get_inertia_tensor_matrix(Shape* in_shape)
 		case SHAPE_TYPE_SPHERE:			
 		{
 			const SphereShape sphere = in_shape->sphere;
-			const f32 sphere_radius = sphere.radius;
-			const f32 sphere_radius_squared = sphere_radius * sphere_radius;
-			const f32 sphere_tensor_value = (2.0f / 5.0f) * sphere_radius_squared;
-			Mat3 sphere_tensor = {
-				.d[0][0] = sphere_tensor_value,
-				.d[1][1] = sphere_tensor_value,
-				.d[2][2] = sphere_tensor_value,
-			};
+			const real sphere_radius = sphere.radius;
+			const real sphere_radius_squared = real_mul(sphere_radius, sphere_radius);
+			const real sphere_tensor_value = real_mul(REAL_RATIO(2, 5), sphere_radius_squared);
+			Mat3 sphere_tensor = mat3_zero;
+			sphere_tensor.d[0][0] = sphere_tensor_value;
+			sphere_tensor.d[1][1] = sphere_tensor_value;
+			sphere_tensor.d[2][2] = sphere_tensor_value;
 			return sphere_tensor;
 		}
 		case SHAPE_TYPE_BOX:
 		{	
 			const BoxShape box = in_shape->box;
-			const f32 dx = box.bounds.max.x - box.bounds.min.x;
-			const f32 dy = box.bounds.max.y - box.bounds.min.y;
-			const f32 dz = box.bounds.max.z - box.bounds.min.z;
+			const real dx = real_sub(box.bounds.max.x, box.bounds.min.x);
+			const real dy = real_sub(box.bounds.max.y, box.bounds.min.y);
+			const real dz = real_sub(box.bounds.max.z, box.bounds.min.z);
 
-			const f32 dx2 = dx * dx;
-			const f32 dy2 = dy * dy;
-			const f32 dz2 = dz * dz;
+			const real dx2 = real_mul(dx, dx);
+			const real dy2 = real_mul(dy, dy);
+			const real dz2 = real_mul(dz, dz);
 
 			// Inertia tensor for box centered at (0,0,0)
-			Mat3 box_tensor = {
-				.d[0][0] = (dy2 + dz2) / 12.0f,
-				.d[1][1] = (dx2 + dz2) / 12.0f,
-				.d[2][2] = (dx2 + dy2) / 12.0f,
-			};
+			Mat3 box_tensor = mat3_zero;
+			box_tensor.d[0][0] = real_div_i32(real_add(dy2, dz2), 12);
+			box_tensor.d[1][1] = real_div_i32(real_add(dx2, dz2), 12);
+			box_tensor.d[2][2] = real_div_i32(real_add(dx2, dy2), 12);
 
 			// Use parallel axis theorem to handle box not centered at origin
 			const Vec3 cm = vec3_new(
-				(box.bounds.max.x + box.bounds.min.x) * 0.5f,
-				(box.bounds.max.y + box.bounds.min.y) * 0.5f,
-				(box.bounds.max.z + box.bounds.min.z) * 0.5f
+				real_half(real_add(box.bounds.max.x, box.bounds.min.x)),
+				real_half(real_add(box.bounds.max.y, box.bounds.min.y)),
+				real_half(real_add(box.bounds.max.z, box.bounds.min.z))
 			);
 
 			const Vec3 r = vec3_sub(vec3_zero, cm);
-			const f32 r_l2 = vec3_length_squared(r);
+			const real r_l2 = vec3_length_squared(r);
 
 			Mat3 pat_tensor = {
-				.columns[0] =	vec3_new(r_l2 - r.x * r.x,	r.x * r.y,			r.x * r.z),
-				.columns[1] =	vec3_new(r.y * r.x, 		r_l2 - r.y * r.y,	r.y * r.z),
-				.columns[2] =	vec3_new(r.z * r.x, 		r.z * r.y,			r_l2 - r.z * r.z)
+				.columns[0] = vec3_new(real_sub(r_l2, real_mul(r.x, r.x)), real_mul(r.x, r.y), real_mul(r.x, r.z)),
+				.columns[1] = vec3_new(real_mul(r.y, r.x), real_sub(r_l2, real_mul(r.y, r.y)), real_mul(r.y, r.z)),
+				.columns[2] = vec3_new(real_mul(r.z, r.x), real_mul(r.z, r.y), real_sub(r_l2, real_mul(r.z, r.z)))
 			};
 
 			return mat3_add_mat3(box_tensor, pat_tensor);
@@ -179,8 +177,8 @@ Mat3 shape_get_inertia_tensor_matrix(Shape* in_shape)
 typedef struct PhysicsLinearMover
 {
 	Vec3 travel;
-	f32 period; // Seconds per round trip. Zero leaves velocity under the caller's control.
-	f64 elapsed;
+	real period; // Seconds per round trip. Zero leaves velocity under the caller's control.
+	real elapsed;
 } PhysicsLinearMover;
 
 typedef struct PhysicsBody
@@ -190,11 +188,11 @@ typedef struct PhysicsBody
 	Vec3 linear_velocity;
 	Vec3 angular_velocity;
 	Shape shape;
-	f32 inverse_mass;
-	f32 elasticity;
-	f32 friction;
+	real inverse_mass;
+	real elasticity;
+	real friction;
 
-	Vec3 debug_color;
+	GpuVec3 debug_color;
 	PhysicsLinearMover mover;
 
 } PhysicsBody;
@@ -207,8 +205,8 @@ typedef struct PhysicsContact
 	Vec3 point_on_b_local;
 
 	Vec3 normal; // Points from B toward A.
-	f32 separation_distance;
-	f32 time_of_impact;
+	real separation_distance;
+	real time_of_impact;
 
 	PhysicsBody* body_a;
 	PhysicsBody* body_b;
@@ -235,7 +233,7 @@ static void physics_support_shape_init(PhysicsSupportShape* shape, const Physics
 }
 
 // Returns point on a convex shape that's furthest in a particular direction
-static Vec3 physics_body_support(const PhysicsSupportShape* shape, const Vec3 in_dir, const f32 in_bias)
+static Vec3 physics_body_support(const PhysicsSupportShape* shape, const Vec3 in_dir, const real in_bias)
 {	
 	const PhysicsBody* in_body = shape->body;
 	switch(in_body->shape.type)
@@ -243,26 +241,26 @@ static Vec3 physics_body_support(const PhysicsSupportShape* shape, const Vec3 in
 		case SHAPE_TYPE_SPHERE:
 		{
 			const SphereShape* sphere = &in_body->shape.sphere;
-			return vec3_add(in_body->position, vec3_scale(in_dir, sphere->radius + in_bias));
+			return vec3_add(in_body->position, vec3_scale(in_dir, real_add(sphere->radius, in_bias)));
 		}
 		case SHAPE_TYPE_BOX:
 		{
 			Vec3 max_point = shape->box_points[0];
-			f32 max_distance = vec3_dot(in_dir, max_point);
+			real max_distance = vec3_dot(in_dir, max_point);
 
 			for (i32 point_idx = 1; point_idx < NUM_BOX_POINTS; ++point_idx)
 			{
 				const Vec3 current_point = shape->box_points[point_idx];
-				const f32 current_distance = vec3_dot(in_dir, current_point);
-				if (current_distance > max_distance)
+				const real current_distance = vec3_dot(in_dir, current_point);
+				if (real_gt(current_distance, max_distance))
 				{
 					max_point = current_point;
 					max_distance = current_distance;
 				}
 			}
 
-			Vec3 norm = vec3_scale(vec3_normalize(in_dir), in_bias);
-			return vec3_add(max_point, norm);	
+			if (in_bias.raw == 0) { return max_point; }
+			return vec3_add(max_point, vec3_scale(in_dir, in_bias));
 		}
 		case SHAPE_TYPE_CONVEX:
 		{
@@ -272,21 +270,21 @@ static Vec3 physics_body_support(const PhysicsSupportShape* shape, const Vec3 in
 			assert(num_convex_points > 0);
 
 			Vec3 max_point = vec3_add(quat_rotate_vec3(in_body->orientation, hull->points[0]), in_body->position);
-			f32 max_distance = vec3_dot(in_dir, max_point);
+			real max_distance = vec3_dot(in_dir, max_point);
 
 			for (i32 point_idx = 1; point_idx < num_convex_points; ++point_idx)
 			{
 				const Vec3 current_point = vec3_add(quat_rotate_vec3(in_body->orientation, hull->points[point_idx]), in_body->position);
-				const f32 current_distance = vec3_dot(in_dir, current_point);
-				if (current_distance > max_distance)
+				const real current_distance = vec3_dot(in_dir, current_point);
+				if (real_gt(current_distance, max_distance))
 				{
 					max_point = current_point;
 					max_distance = current_distance;
 				}
 			}
 
-			Vec3 norm = vec3_scale(vec3_normalize(in_dir), in_bias);
-			return vec3_add(max_point, norm);	
+			if (in_bias.raw == 0) { return max_point; }
+			return vec3_add(max_point, vec3_scale(in_dir, in_bias));
 		}
 	}
 
@@ -294,132 +292,239 @@ static Vec3 physics_body_support(const PhysicsSupportShape* shape, const Vec3 in
 	return vec3_zero;
 }
 
-/** Calls physics_body_support on both bodies, storing the results as well as their difference */
-static MinkowskiPoint physics_bodies_support(const PhysicsSupportShape* in_body_a, const PhysicsSupportShape* in_body_b, const Vec3 in_dir, const f32 in_bias)
+/** Calls physics_body_support on both bodies when in_dir is already a unit vector */
+static inline MinkowskiPoint physics_bodies_support_unit(const PhysicsSupportShape* in_body_a, const PhysicsSupportShape* in_body_b, const Vec3 unit_dir, const real in_bias)
 {
-	MinkowskiPoint out_point = {};
-
-	// Find point in body a furthest in dir
-	const Vec3 normalized_dir = vec3_normalize(in_dir);	
-	out_point.pt_a = physics_body_support(in_body_a, normalized_dir, in_bias);
-
-	// Find point in body b furthest in dir
-	const Vec3 reversed_dir = vec3_scale(normalized_dir, -1.0f);
-	out_point.pt_b = physics_body_support(in_body_b, reversed_dir, in_bias);
-
-	// xyz is minkowski sum point
+	MinkowskiPoint out_point;
+	out_point.pt_a = physics_body_support(in_body_a, unit_dir, in_bias);
+	out_point.pt_b = physics_body_support(in_body_b, vec3_negate(unit_dir), in_bias);
 	out_point.xyz = vec3_sub(out_point.pt_a, out_point.pt_b);
-
 	return out_point;
+}
+
+/** Calls physics_body_support on both bodies, storing the results as well as their difference */
+static MinkowskiPoint physics_bodies_support(const PhysicsSupportShape* in_body_a, const PhysicsSupportShape* in_body_b, const Vec3 in_dir, const real in_bias)
+{
+	// For non-sphere shapes with zero bias, support only depends on direction sign/ratios,
+	// so we can skip expensive normalization unless coordinates are very large.
+	if (in_bias.raw == 0 &&
+		in_body_a->body->shape.type != SHAPE_TYPE_SPHERE &&
+		in_body_b->body->shape.type != SHAPE_TYPE_SPHERE)
+	{
+#if USE_FIXED_PRECISION
+		const i64 max_dir = MAX(real_abs_raw_i64(in_dir.x), MAX(real_abs_raw_i64(in_dir.y), real_abs_raw_i64(in_dir.z)));
+		if (max_dir < ((i64)1 << 44)) // |dir| < 4096: dot with world coords cannot overflow Q32.32
+		{
+			return physics_bodies_support_unit(in_body_a, in_body_b, in_dir, REAL_ZERO);
+		}
+#else
+		return physics_bodies_support_unit(in_body_a, in_body_b, in_dir, REAL_ZERO);
+#endif
+	}
+
+	const Vec3 normalized_dir = vec3_normalize(in_dir);
+	return physics_bodies_support_unit(in_body_a, in_body_b, normalized_dir, in_bias);
+}
+
+typedef struct EpaTri
+{
+	i32 a;
+	i32 b;
+	i32 c;
+	Vec3 normal;
+	real dist_to_origin;
+} EpaTri;
+
+static inline EpaTri epa_tri_make(i32 a, i32 b, i32 c, const MinkowskiPoint* points)
+{
+	const Vec3 pa = points[a].xyz;
+	const Vec3 ab = vec3_sub(points[b].xyz, pa);
+	const Vec3 ac = vec3_sub(points[c].xyz, pa);
+	const Vec3 normal = vec3_normalize(vec3_cross(ab, ac));
+	const real dist_to_origin = real_abs(vec3_dot(normal, vec3_negate(pa)));
+	return (EpaTri){
+		.a = a, .b = b, .c = c,
+		.normal = normal,
+		.dist_to_origin = dist_to_origin,
+	};
+}
+
+static inline real epa_tri_signed_distance(const EpaTri* tri, const Vec3 pt, const MinkowskiPoint* points)
+{
+	return vec3_dot(tri->normal, vec3_sub(pt, points[tri->a].xyz));
+}
+
+static inline i32 epa_find_dangling_edges(const EpaTri* tris, i32 num_tris, ConvexEdge* out_dangling_edges, i32 max_edges)
+{
+	i32 num_edges = 0;
+	for (i32 i = 0; i < num_tris; ++i)
+	{
+		const EpaTri t1 = tris[i];
+		const ConvexEdge edges[3] = {
+			{ .a = t1.a, .b = t1.b },
+			{ .a = t1.b, .b = t1.c },
+			{ .a = t1.c, .b = t1.a },
+		};
+		i32 counts[3] = { 0, 0, 0 };
+		for (i32 j = 0; j < num_tris; ++j)
+		{
+			if (j == i) { continue; }
+			const EpaTri t2 = tris[j];
+			const ConvexEdge e2[3] = {
+				{ .a = t2.a, .b = t2.b },
+				{ .a = t2.b, .b = t2.c },
+				{ .a = t2.c, .b = t2.a },
+			};
+			for (i32 e = 0; e < 3; ++e)
+			{
+				if (convex_edge_equals(edges[e], e2[0]) ||
+					convex_edge_equals(edges[e], e2[1]) ||
+					convex_edge_equals(edges[e], e2[2]))
+				{
+					counts[e] += 1;
+				}
+			}
+		}
+		for (i32 e = 0; e < 3; ++e)
+		{
+			if (counts[e] == 0 && num_edges < max_edges) { out_dangling_edges[num_edges++] = edges[e]; }
+		}
+	}
+	return num_edges;
 }
 
 static void physics_bodies_epa_expand(
 	const PhysicsSupportShape* in_body_a,
 	const PhysicsSupportShape* in_body_b,
-	const f32 in_bias, 
+	const real in_bias, 
 	const MinkowskiPoint in_simplex_points[4],
 	Vec3* out_point_on_a,
 	Vec3* out_point_on_b
 )
 {
-	sbuffer(MinkowskiPoint) points = NULL;
-	sbuffer(ConvexTri) tris = NULL;
-	sbuffer(ConvexEdge) dangling_edges = NULL;
-
-	// Most contact patches expand just a few faces beyond the tetrahedron.
-	sb_reserve(points, 12);
-	sb_reserve(tris, 24);
-	sb_reserve(dangling_edges, 8);
+	enum { EPA_MAX_ITERS = 64, EPA_MAX_POINTS = 4 + EPA_MAX_ITERS, EPA_MAX_TRIS = 256, EPA_MAX_EDGES = 128 };
+	MinkowskiPoint points[EPA_MAX_POINTS];
+	EpaTri tris[EPA_MAX_TRIS];
+	ConvexEdge dangling_edges[EPA_MAX_EDGES];
+	i32 num_points = 0;
+	i32 num_tris = 0;
 
 	// Add points from in_simplex_points and determine center
 	Vec3 center = vec3_zero;
 	for (i32 i = 0; i < 4; ++i)
 	{
-		sb_push(points, in_simplex_points[i]);
+		points[num_points++] = in_simplex_points[i];
 		center = vec3_add(center, in_simplex_points[i].xyz);
 	}
-	center = vec3_scale(center, 0.25f);
+	center = vec3_scale(center, REAL(0.25));
 
-	// Build up triangles
+	// Build up triangles with cached normals and distances
 	for (i32 i = 0; i < 4; ++i)
 	{
 		const i32 j = (i + 1) % 4;	
 		const i32 k = (i + 2) % 4;
+		const i32 unused_idx = (i + 3) % 4;
 
-		ConvexTri tri = {
-			.a = i,
-			.b = j,
-			.c = k,
-		};
-		
-		i32 unused_idx = (i + 3) % 4;
-
-		if (signed_distance_to_triangle(tri, points[unused_idx].xyz, points, sb_count(points)) > 0.0f)
+		EpaTri tri = epa_tri_make(i, j, k, points);
+		if (real_gt(epa_tri_signed_distance(&tri, points[unused_idx].xyz, points), REAL_ZERO))
 		{
 			SWAP(i32, tri.a, tri.b);
+			tri.normal = vec3_negate(tri.normal);
 		}
-
-		sb_push(tris, tri);
+		tris[num_tris++] = tri;
 	}
 
-	// Expand the simplex to find the closest face of the CSO to the origin
-	while (1)
-	{
-		const i32 idx = closest_triangle(tris, sb_count(tris), points, sb_count(points));
-		const Vec3 normal = triangle_normal_direction(tris[idx], points, sb_count(points));
-		const MinkowskiPoint new_point = physics_bodies_support(in_body_a, in_body_b, normal, in_bias);
+	const real point_eps = REAL(0.001);
 
-		// if w already exists, we can't expand further
-		if (triangle_has_point(new_point.xyz, tris, sb_count(tris), points, sb_count(points)))
+	// Expand the simplex to find the closest face of the CSO to the origin
+	for (i32 iter = 0; iter < EPA_MAX_ITERS; ++iter)
+	{
+		i32 idx = 0;
+		real min_dist = tris[0].dist_to_origin;
+		for (i32 i = 1; i < num_tris; ++i)
 		{
-			break;	
+			if (real_lt(tris[i].dist_to_origin, min_dist))
+			{
+				min_dist = tris[i].dist_to_origin;
+				idx = i;
+			}
 		}
 
+		const Vec3 normal = tris[idx].normal;
+		const MinkowskiPoint new_point = physics_bodies_support_unit(in_body_a, in_body_b, normal, in_bias);
+
+		// if w already exists, we can't expand further
+		bool duplicate = false;
+		for (i32 i = 0; i < num_points; ++i)
+		{
+			if (vec3_length_lt(vec3_sub(new_point.xyz, points[i].xyz), point_eps))
+			{
+				duplicate = true;
+				break;
+			}
+		}
+		if (duplicate) { break; }
+
 		// if distance isn't beyond origin, can't expand
-		if (signed_distance_to_triangle(tris[idx], new_point.xyz, points, sb_count(points)) <= 0.0f)
+		if (real_le(epa_tri_signed_distance(&tris[idx], new_point.xyz, points), REAL(1e-5)))
 		{
 			break;
 		}
 
 		// Add new point
-		const i32 new_idx = sb_count(points);	
-		sb_push(points, new_point);
+		const i32 new_idx = num_points;
+		points[num_points++] = new_point;
 
-		// Remove triangles that face this point
-		i32 num_removed = remove_triangles_facing_point(new_point.xyz, &tris, points, sb_count(points));
+		// Remove triangles that face this point (swap-remove)
+		i32 num_removed = 0;
+		for (i32 i = 0; i < num_tris; )
+		{
+			if (real_gt(epa_tri_signed_distance(&tris[i], new_point.xyz, points), REAL_ZERO))
+			{
+				tris[i] = tris[--num_tris];
+				num_removed += 1;
+			}
+			else
+			{
+				++i;
+			}
+		}
 		if (num_removed == 0)
 		{
 			break;
 		}
 
 		// Find dangling edges
-		find_dangling_edges(tris, sb_count(tris), &dangling_edges);
-		if (sb_count(dangling_edges) == 0)
+		const i32 num_edges = epa_find_dangling_edges(tris, num_tris, dangling_edges, EPA_MAX_EDGES);
+		if (num_edges == 0 || num_tris + num_edges > EPA_MAX_TRIS)
 		{
 			break;
 		}
 
-		for (i32 i = 0; i < sb_count(dangling_edges); ++i)
+		for (i32 i = 0; i < num_edges; ++i)
 		{
 			const ConvexEdge edge = dangling_edges[i];
-
-			ConvexTri tri = {
-				.a = new_idx,
-				.b = edge.b,
-				.c = edge.a,
-			};
-
-			if (signed_distance_to_triangle(tri, center, points, sb_count(points)) > 0.0f)
+			EpaTri tri = epa_tri_make(new_idx, edge.b, edge.a, points);
+			if (real_gt(epa_tri_signed_distance(&tri, center, points), REAL_ZERO))
 			{
 				SWAP(i32, tri.b, tri.c);
+				tri.normal = vec3_negate(tri.normal);
 			}
-
-			sb_push(tris, tri);
+			tris[num_tris++] = tri;
 		}
 	}
 
-	const i32 tri_idx = closest_triangle(tris, sb_count(tris), points, sb_count(points));
-	const ConvexTri tri = tris[tri_idx];
+	i32 tri_idx = 0;
+	real min_dist = tris[0].dist_to_origin;
+	for (i32 i = 1; i < num_tris; ++i)
+	{
+		if (real_lt(tris[i].dist_to_origin, min_dist))
+		{
+			min_dist = tris[i].dist_to_origin;
+			tri_idx = i;
+		}
+	}
+	const EpaTri tri = tris[tri_idx];
 
 	const Vec3 lambdas = barycentric_coordinates(
 		points[tri.a].xyz, 
@@ -443,31 +548,30 @@ static void physics_bodies_epa_expand(
 			vec3_scale(points[tri.c].pt_b, lambdas.v[2])
 		)
 	);
-
-	sb_free(points);
-	sb_free(tris);
-	sb_free(dangling_edges);
-
 }
 
 const i32 MAX_GJK_ITERATIONS = 64;
 
-static bool physics_bodies_gjk_query(const PhysicsSupportShape* a, const PhysicsSupportShape* b, f32 bias,
+static bool physics_bodies_gjk_query(const PhysicsSupportShape* a, const PhysicsSupportShape* b, real bias,
 	Vec3* point_a, Vec3* point_b)
 {
 	i32 num_points = 1;
-	MinkowskiPoint simplex_points[4] = { physics_bodies_support(a, b, vec3_new(1,1,1), 0.0f) };
-	Vec4 weights = vec4_new(1,0,0,0);
+	MinkowskiPoint simplex_points[4] = { physics_bodies_support(a, b, vec3_one, REAL_ZERO) };
+	Vec4 weights = vec4_new(REAL_ONE, REAL_ZERO, REAL_ZERO, REAL_ZERO);
 	Vec3 direction = vec3_negate(simplex_points[0].xyz);
-	f32 closest_dist_squared = 1e10f;
+#if USE_FIXED_PRECISION
+	unsigned __int128 closest_dist_sq = ~((unsigned __int128)0);
+#else
+	f32 closest_dist_sq = FLT_MAX;
+#endif
 	bool separated = false;
 	bool contains_origin = false;
 
 	for (i32 i = 0; i < MAX_GJK_ITERATIONS; ++i)
 	{
-		const MinkowskiPoint next = physics_bodies_support(a, b, direction, 0.0f);
+		const MinkowskiPoint next = physics_bodies_support(a, b, direction, REAL_ZERO);
 		if (simplex_has_point(simplex_points, num_points, &next)) { break; }
-		if (vec3_dot(direction, next.xyz) < 0.0f)
+		if (real_lt(vec3_dot(direction, next.xyz), REAL_ZERO))
 		{
 			// A separating plane proves a miss. Keep this simplex to find the witnesses for CCD.
 			separated = true;
@@ -478,9 +582,13 @@ static bool physics_bodies_gjk_query(const PhysicsSupportShape* a, const Physics
 
 		sort_valids(simplex_points, &weights);
 		num_points = num_valids(weights);
-		const f32 dist_squared = vec3_length_squared(direction);
-		if (dist_squared >= closest_dist_squared) { break; }
-		closest_dist_squared = dist_squared;
+#if USE_FIXED_PRECISION
+		const unsigned __int128 dist_sq = vec3_length_sq_u128(direction);
+#else
+		const f32 dist_sq = vec3_length_squared(direction).raw;
+#endif
+		if (dist_sq >= closest_dist_sq) { break; }
+		closest_dist_sq = dist_sq;
 		if (num_points == 4)
 		{
 			contains_origin = !separated;
@@ -504,7 +612,7 @@ static bool physics_bodies_gjk_query(const PhysicsSupportShape* a, const Physics
 	if (num_points == 1)
 	{
 		const Vec3 search_dir = vec3_negate(simplex_points[0].xyz);
-		const MinkowskiPoint new_point = physics_bodies_support(a, b, search_dir, 0.0f);
+		const MinkowskiPoint new_point = physics_bodies_support(a, b, search_dir, REAL_ZERO);
 		simplex_points[num_points] = new_point;
 		num_points += 1;
 	}
@@ -516,7 +624,7 @@ static bool physics_bodies_gjk_query(const PhysicsSupportShape* a, const Physics
 		vec3_get_ortho(ab, &u, &v);
 
 		const Vec3 search_dir = u;
-		const MinkowskiPoint new_point = physics_bodies_support(a, b, search_dir, 0.0f);
+		const MinkowskiPoint new_point = physics_bodies_support(a, b, search_dir, REAL_ZERO);
 		simplex_points[num_points] = new_point;
 		num_points += 1;
 	}
@@ -528,7 +636,7 @@ static bool physics_bodies_gjk_query(const PhysicsSupportShape* a, const Physics
 		const Vec3 norm = vec3_cross(ab,ac);
 
 		const Vec3 search_dir = norm;
-		const MinkowskiPoint new_point = physics_bodies_support(a, b, search_dir, 0.0f);
+		const MinkowskiPoint new_point = physics_bodies_support(a, b, search_dir, REAL_ZERO);
 		simplex_points[num_points] = new_point;
 		num_points += 1;
 	}
@@ -540,7 +648,7 @@ static bool physics_bodies_gjk_query(const PhysicsSupportShape* a, const Physics
 	{
 		avg = vec3_add(avg, simplex_points[i].xyz);
 	}
-	avg = vec3_scale(avg, 0.25f);
+	avg = vec3_scale(avg, REAL(0.25));
 
 	// Now expand simplex by bias amount
 	for (i32 i = 0; i < num_points; ++i)
@@ -557,44 +665,44 @@ static bool physics_bodies_gjk_query(const PhysicsSupportShape* a, const Physics
 	return true;
 }
 
-f32 physics_body_get_max_linear_speed(const PhysicsBody* in_body, const Vec3 in_angular_velocity, const Vec3 in_dir)
+real physics_body_get_max_linear_speed(const PhysicsBody* in_body, const Vec3 in_angular_velocity, const Vec3 in_dir)
 {
 	switch(in_body->shape.type)
 	{
 		case SHAPE_TYPE_SPHERE:
 		{
-			return 0.f;
+			return REAL_ZERO;
 		}
 		case SHAPE_TYPE_BOX:
 		{
 			const BoxShape box = in_body->shape.box;
-			f32 max_speed = 0.f;
+			real max_speed = REAL_ZERO;
 			for (i32 i = 0; i < NUM_BOX_POINTS; ++i)
 			{
 				const Vec3 r = vec3_sub(box.points[i], box.center_of_mass);
 				const Vec3 linear_velocity = vec3_cross(in_angular_velocity, r);
-				const f32 point_speed = vec3_dot(in_dir, linear_velocity);
-				if (point_speed > max_speed) { max_speed = point_speed; }
+				const real point_speed = vec3_dot(in_dir, linear_velocity);
+				if (real_gt(point_speed, max_speed)) { max_speed = point_speed; }
 			}
 			return max_speed;
 		}
 		case SHAPE_TYPE_CONVEX:
 		{
 			const ConvexShape convex = in_body->shape.convex;
-			f32 max_speed = 0.f;
+			real max_speed = REAL_ZERO;
 			for (i32 i = 0; i < sb_count(convex.hull.points); ++i)
 			{
 				const Vec3 r = vec3_sub(convex.hull.points[i], convex.center_of_mass);
 				const Vec3 linear_velocity = vec3_cross(in_angular_velocity, r);
-				const f32 point_speed = vec3_dot(in_dir, linear_velocity);
-				if (point_speed > max_speed) { max_speed = point_speed; }
+				const real point_speed = vec3_dot(in_dir, linear_velocity);
+				if (real_gt(point_speed, max_speed)) { max_speed = point_speed; }
 			}
 			return max_speed;
 		}
 		default:
 		{
 			assert(false);
-			return 0.f;
+			return REAL_ZERO;
 		}
 	}
 }
@@ -608,7 +716,7 @@ Bounds physics_body_get_bounds(const PhysicsBody* in_body)
 		case SHAPE_TYPE_SPHERE:
 		{
 			const SphereShape sphere = in_body->shape.sphere;
-			const f32 radius = sphere.radius;
+			const real radius = sphere.radius;
 			out_bounds = (Bounds) {
 				.min = vec3_sub(in_body->position, vec3_new(radius, radius, radius)),
 				.max = vec3_add(in_body->position, vec3_new(radius, radius, radius)),
@@ -714,7 +822,7 @@ Vec3 physics_body_get_center_of_mass_world(const PhysicsBody* in_body)
 Mat3 physics_body_get_inverse_inertia_tensor_local(PhysicsBody* in_body)
 {
 	Mat3 result = optional_get(mat3_inverse(shape_get_inertia_tensor_matrix(&in_body->shape)));
-	result = mat3_mul_f32(result, in_body->inverse_mass);
+	result = mat3_mul_real(result, in_body->inverse_mass);
 	return result;
 }
 
@@ -734,7 +842,7 @@ Mat3 physics_body_get_inverse_inertia_tensor_world(PhysicsBody* in_body)
 
 void physics_body_apply_impulse_linear(PhysicsBody* in_body, Vec3 in_impulse)
 {
-	if (in_body->inverse_mass <= 0.f) { return; }
+	if (real_le(in_body->inverse_mass, REAL_ZERO)) { return; }
 
 	// Multiply impulse by inverse_mass
 	const Vec3 delta_linear_velocity = vec3_scale(in_impulse, in_body->inverse_mass);
@@ -744,7 +852,7 @@ void physics_body_apply_impulse_linear(PhysicsBody* in_body, Vec3 in_impulse)
 
 void physics_body_apply_impulse_angular(PhysicsBody* in_body, Vec3 in_impulse)
 {	
-	if (in_body->inverse_mass <= 0.f) { return; }
+	if (real_le(in_body->inverse_mass, REAL_ZERO)) { return; }
 
 	// Multiply impulse by inertia tensor to get angular velocity
 	const Vec3 delta_angular_velocity = mat3_mul_vec3(physics_body_get_inverse_inertia_tensor_world(in_body), in_impulse);
@@ -752,9 +860,9 @@ void physics_body_apply_impulse_angular(PhysicsBody* in_body, Vec3 in_impulse)
 	in_body->angular_velocity = vec3_add(in_body->angular_velocity, delta_angular_velocity);
 
 	// Clamp Angular Velocity to some max angular speed
-	const f32 max_angular_speed = 30.0f;
-	const f32 max_angular_speed_squared = max_angular_speed * max_angular_speed;
-	if (vec3_length_squared(in_body->angular_velocity) > max_angular_speed_squared)
+	const real max_angular_speed = REAL_INT(30);
+	const real max_angular_speed_squared = REAL_INT(900);
+	if (real_gt(vec3_length_squared(in_body->angular_velocity), max_angular_speed_squared))
 	{
 		in_body->angular_velocity = vec3_scale(vec3_normalize(in_body->angular_velocity), max_angular_speed);
 	}
@@ -778,11 +886,11 @@ void physics_body_apply_impulse(PhysicsBody* in_body, Vec3 in_impulse, Vec3 in_l
 	physics_body_apply_impulse_at_offset(in_body, in_impulse, offset);
 }
 
-void physics_body_update(PhysicsBody* in_body, f32 in_delta_time)
+void physics_body_update(PhysicsBody* in_body, real in_delta_time)
 {	
 	// An infinite-mass body can still translate at a game-controlled velocity.
 	in_body->position = vec3_add(in_body->position, vec3_scale(in_body->linear_velocity, in_delta_time));
-	if (in_body->inverse_mass <= 0.f) { return; }
+	if (real_le(in_body->inverse_mass, REAL_ZERO)) { return; }
 
 	// Update orientation and position based on angular velocity
 	Vec3 center_of_mass = physics_body_get_center_of_mass_world(in_body);
@@ -827,26 +935,26 @@ bool ray_sphere_intersect(
 	const Vec3 in_ray_start, 
 	const Vec3 in_ray_dir, 
 	const Vec3 in_sphere_center, 
-	const f32 in_sphere_radius, 
-	f32* out_t1, 
-	f32* out_t2
+	const real in_sphere_radius, 
+	real* out_t1, 
+	real* out_t2
 )
 {
 	const Vec3 m = vec3_sub(in_sphere_center, in_ray_start);
-	const f32 a = vec3_dot(in_ray_dir, in_ray_dir);
-	const f32 b = vec3_dot(m, in_ray_dir);
-	const f32 c = vec3_dot(m,m) - (in_sphere_radius * in_sphere_radius);
-	const f32 delta = b * b - a * c;
-	if (delta < 0)
+	const real a = vec3_dot(in_ray_dir, in_ray_dir);
+	if (a.raw == 0) { return false; }
+	const real b = vec3_dot(m, in_ray_dir);
+	const real c = real_sub(vec3_dot(m, m), real_mul(in_sphere_radius, in_sphere_radius));
+	const real delta = real_sub(real_mul(b, b), real_mul(a, c));
+	if (delta.raw < 0)
 	{
 		// no real solutions exist
 		return false;
 	}
 	
-	const f32 inv_a = 1.0f / a;
-	const f32 delta_root = sqrtf(delta);
-	*out_t1 = inv_a * (b - delta_root);	
-	*out_t2 = inv_a * (b + delta_root);
+	const real delta_root = real_sqrt(delta);
+	*out_t1 = real_div(real_sub(b, delta_root), a);
+	*out_t2 = real_div(real_add(b, delta_root), a);
 	return true;
 }
 
@@ -857,11 +965,11 @@ bool physics_body_intersect_sphere_sphere(
 	const Vec3 in_pos_b,
 	const Vec3 in_vel_a,
 	const Vec3 in_vel_b,
-	const f32 in_delta_time,
+	const real in_delta_time,
 	Vec3* out_point_on_a,
 	Vec3* out_point_on_b,
 	Vec3* out_normal,
-	f32* out_time_of_impact
+	real* out_time_of_impact
 )
 {
 	const Vec3 relative_velocity = vec3_sub(in_vel_a, in_vel_b);
@@ -870,18 +978,18 @@ bool physics_body_intersect_sphere_sphere(
 	const Vec3 ray_dir = vec3_sub(ray_end, ray_start);
 
 	const Vec3 combined_sphere_pos = in_pos_b;
-	const f32 combined_sphere_radius = in_sphere_a->radius + in_sphere_b->radius;
+	const real combined_sphere_radius = real_add(in_sphere_a->radius, in_sphere_b->radius);
 
-	f32 t0 = 0;
-	f32 t1 = 0;
+	real t0 = REAL_ZERO;
+	real t1 = REAL_ZERO;
 
-	if (vec3_length_squared(ray_dir) < 0.001f * 0.001f)
+	if (real_lt(vec3_length_squared(ray_dir), REAL(0.001 * 0.001)))
 	{
 		// ray_dir is too short, just check if already intersecting
 		const Vec3 a_to_b = vec3_sub(in_pos_b, in_pos_a);
-		const f32 radius = combined_sphere_radius + 0.001f;
-		const f32 radius_squared = radius * radius;
-		if (vec3_length_squared(a_to_b) > radius_squared)
+		const real radius = real_add(combined_sphere_radius, REAL(0.001));
+		const real radius_squared = real_mul(radius, radius);
+		if (real_gt(vec3_length_squared(a_to_b), radius_squared))
 		{
 			return false;
 		}
@@ -892,17 +1000,17 @@ bool physics_body_intersect_sphere_sphere(
 		return false;
 	}
 
-	t0 *= in_delta_time;
-	t1 *= in_delta_time;
+	t0 = real_mul(t0, in_delta_time);
+	t1 = real_mul(t1, in_delta_time);
 
-	if (t1 < 0.0f)
+	if (real_lt(t1, REAL_ZERO))
 	{
 		return false;
 	}
 
-	const f32 time_of_impact = (t0 < 0.0f) ? 0.0f : t0;
+	const real time_of_impact = real_lt(t0, REAL_ZERO) ? REAL_ZERO : t0;
 
-	if (time_of_impact > in_delta_time)
+	if (real_gt(time_of_impact, in_delta_time))
 	{
 		return false;
 	}
@@ -910,11 +1018,11 @@ bool physics_body_intersect_sphere_sphere(
 	const Vec3 new_pos_a = vec3_add(in_pos_a, vec3_scale(in_vel_a, time_of_impact));
 	const Vec3 new_pos_b = vec3_add(in_pos_b, vec3_scale(in_vel_b, time_of_impact));
 	Vec3 a_to_b_norm = vec3_normalize(vec3_sub(new_pos_b, new_pos_a));
-	if (vec3_length_squared(a_to_b_norm) == 0.0f)
+	if (vec3_length_squared(a_to_b_norm).raw == 0)
 	{
 		// Coincident centers have no geometric normal. Use the direction of separation.
-		a_to_b_norm = vec3_length_squared(relative_velocity) > 0.0f
-			? vec3_normalize(vec3_negate(relative_velocity)) : vec3_new(1, 0, 0);
+		a_to_b_norm = vec3_length_squared(relative_velocity).raw > 0
+			? vec3_normalize(vec3_negate(relative_velocity)) : vec3_new(REAL_ONE, REAL_ZERO, REAL_ZERO);
 	}
 	*out_normal = vec3_negate(a_to_b_norm);
 
@@ -928,7 +1036,7 @@ bool physics_body_intersect_sphere_sphere(
 bool physics_bodies_intersect(const PhysicsBody* in_body_a, const PhysicsBody* in_body_b,
 	PhysicsContact* in_contact)
 {
-	const f32 bias = 0.001f;
+	const real bias = REAL(0.001);
 	Vec3 pt_on_a;
 	Vec3 pt_on_b;
 	PhysicsSupportShape a, b;
@@ -938,7 +1046,7 @@ bool physics_bodies_intersect(const PhysicsBody* in_body_a, const PhysicsBody* i
 	{
 		const Vec3 normal = vec3_normalize(vec3_sub(pt_on_b, pt_on_a));
 
-		const Vec3 biased_normal = vec3_scale(normal,bias);
+		const Vec3 biased_normal = vec3_scale(normal, bias);
 		// EPA witnesses lie on the expanded shapes. Move them back to the surfaces.
 		pt_on_a = vec3_add(pt_on_a, biased_normal);
 		pt_on_b = vec3_sub(pt_on_b, biased_normal);
@@ -960,33 +1068,33 @@ bool physics_bodies_intersect(const PhysicsBody* in_body_a, const PhysicsBody* i
 	return false;
 }
 
-static bool physics_advance_from_gap(PhysicsBody* a, PhysicsBody* b, f32 dt, Vec3 gap, PhysicsContact* in_contact)
+static bool physics_advance_from_gap(PhysicsBody* a, PhysicsBody* b, real dt, Vec3 gap, PhysicsContact* in_contact)
 {
 	PhysicsBody predicted_a = *a;
 	PhysicsBody predicted_b = *b;
-	f32 toi = 0.0f;
-	for (i32 iteration = 0; iteration < 10 && dt > 0.0f; ++iteration)
+	real toi = REAL_ZERO;
+	for (i32 iteration = 0; iteration < 10 && real_gt(dt, REAL_ZERO); ++iteration)
 	{
 		const Vec3 ab = vec3_normalize(gap);
-		const f32 angular_speed_a = physics_body_get_max_linear_speed(&predicted_a, predicted_a.angular_velocity, ab);
-		const f32 angular_speed_b = physics_body_get_max_linear_speed(&predicted_b, predicted_b.angular_velocity, vec3_scale(ab, -1.0f));
+		const real angular_speed_a = physics_body_get_max_linear_speed(&predicted_a, predicted_a.angular_velocity, ab);
+		const real angular_speed_b = physics_body_get_max_linear_speed(&predicted_b, predicted_b.angular_velocity, vec3_negate(ab));
 			
 		const Vec3 relative_velocity = vec3_sub(predicted_a.linear_velocity, predicted_b.linear_velocity);
-		const f32 ortho_speed = vec3_dot(relative_velocity, ab) + angular_speed_a + angular_speed_b;
-		if (ortho_speed <= 0.f)
+		const real ortho_speed = real_add(real_add(vec3_dot(relative_velocity, ab), angular_speed_a), angular_speed_b);
+		if (real_le(ortho_speed, REAL_ZERO))
 		{
 			break;
 		}
 
-		f32 time_to_go = vec3_length(gap) / ortho_speed;
-		if (time_to_go > dt)
+		real time_to_go = real_div(vec3_length(gap), ortho_speed);
+		if (real_gt(time_to_go, dt))
 		{
 			break;
 		}
 
-		dt -= time_to_go;
-		toi += time_to_go;
-		if (dt <= 0.0f) { break; }
+		dt = real_sub(dt, time_to_go);
+		toi = real_add(toi, time_to_go);
+		if (real_le(dt, REAL_ZERO)) { break; }
 		physics_body_update(&predicted_a, time_to_go);
 		physics_body_update(&predicted_b, time_to_go);
 		if (physics_bodies_intersect(&predicted_a, &predicted_b, in_contact))
@@ -999,15 +1107,15 @@ static bool physics_advance_from_gap(PhysicsBody* a, PhysicsBody* b, f32 dt, Vec
 	return false;
 }
 
-bool physics_bodies_conservative_advance(PhysicsBody* a, PhysicsBody* b, f32 dt, PhysicsContact* contact)
+bool physics_bodies_conservative_advance(PhysicsBody* a, PhysicsBody* b, real dt, PhysicsContact* contact)
 {
 	contact->body_a = a;
 	contact->body_b = b;
-	if (dt < 0.0f) { return false; }
-	if (dt == 0.0f) { contact->time_of_impact = 0.0f; }
+	if (real_lt(dt, REAL_ZERO)) { return false; }
+	if (dt.raw == 0) { contact->time_of_impact = REAL_ZERO; }
 	if (physics_bodies_intersect(a, b, contact))
 	{
-		contact->time_of_impact = 0.0f;
+		contact->time_of_impact = REAL_ZERO;
 		return true;
 	}
 	const Vec3 gap = vec3_sub(contact->point_on_b_world, contact->point_on_a_world);
@@ -1015,7 +1123,7 @@ bool physics_bodies_conservative_advance(PhysicsBody* a, PhysicsBody* b, f32 dt,
 }
 
 // Checks for collisions over specified in_delta_time
-bool physics_bodies_intersect_dt(PhysicsBody* in_body_a, PhysicsBody* in_body_b, const f32 in_delta_time, PhysicsContact* in_contact)
+bool physics_bodies_intersect_dt(PhysicsBody* in_body_a, PhysicsBody* in_body_b, const real in_delta_time, PhysicsContact* in_contact)
 {
 	in_contact->body_a = in_body_a;
 	in_contact->body_b = in_body_b;
@@ -1048,7 +1156,7 @@ bool physics_bodies_intersect_dt(PhysicsBody* in_body_a, PhysicsBody* in_body_b,
 		{
 			PhysicsBody predicted_a = *in_body_a;
 			PhysicsBody predicted_b = *in_body_b;
-			if (in_contact->time_of_impact > 0.0f)
+			if (real_gt(in_contact->time_of_impact, REAL_ZERO))
 			{
 				physics_body_update(&predicted_a, in_contact->time_of_impact);
 				physics_body_update(&predicted_b, in_contact->time_of_impact);
@@ -1058,7 +1166,7 @@ bool physics_bodies_intersect_dt(PhysicsBody* in_body_a, PhysicsBody* in_body_b,
 
 			// Compute separation distance
 			const Vec3 a_to_b = vec3_sub(in_body_b->position, in_body_a->position);
-			in_contact->separation_distance = vec3_length(a_to_b) - (sphere_a->radius + sphere_b->radius);
+			in_contact->separation_distance = real_sub(vec3_length(a_to_b), real_add(sphere_a->radius, sphere_b->radius));
 
 			// Intersection: return true 
 			return true;
@@ -1081,11 +1189,11 @@ bool physics_contact_resolve(PhysicsContact* in_contact)
 
 	const Vec3 point_on_a = in_contact->point_on_a_world;
 	const Vec3 point_on_b = in_contact->point_on_b_world;
-	const f32 elasticity = body_a->elasticity * body_b->elasticity;
+	const real elasticity = real_mul(body_a->elasticity, body_b->elasticity);
 
-	const f32 inverse_mass_a = body_a->inverse_mass;
-	const f32 inverse_mass_b = body_b->inverse_mass;
-	const f32 inverse_mass_sum = inverse_mass_a + inverse_mass_b;
+	const real inverse_mass_a = body_a->inverse_mass;
+	const real inverse_mass_b = body_b->inverse_mass;
+	const real inverse_mass_sum = real_add(inverse_mass_a, inverse_mass_b);
 	
 	const Mat3 inverse_inertia_tensor_a = physics_body_get_inverse_inertia_tensor_world(body_a);
 	const Mat3 inverse_inertia_tensor_b = physics_body_get_inverse_inertia_tensor_world(body_b);
@@ -1101,33 +1209,37 @@ bool physics_contact_resolve(PhysicsContact* in_contact)
 	const Vec3 velocity_b = physics_body_velocity_at_offset(body_b, rb);
 	const Vec3 velocity_a_to_b = vec3_sub(velocity_a, velocity_b);
 
-	const f32 normal_speed = vec3_dot(velocity_a_to_b, contact_normal);
-	if (normal_speed >= -1e-5f) { return false; }
+	const real normal_speed = vec3_dot(velocity_a_to_b, contact_normal);
+	if (real_ge(normal_speed, REAL(-1e-5))) { return false; }
 
 	{	// Collision Impulse
 
 		// Use inverse inertia tensors, direction vectors, and contact normal to compute angular factors
 		const Vec3 angular_ja = vec3_cross(mat3_mul_vec3(inverse_inertia_tensor_a, vec3_cross(ra, contact_normal)), ra);
 		const Vec3 angular_jb = vec3_cross(mat3_mul_vec3(inverse_inertia_tensor_b, vec3_cross(rb, contact_normal)), rb);
-		const f32 angular_factor = vec3_dot(vec3_add(angular_ja, angular_jb), contact_normal);
+		const real angular_factor = vec3_dot(vec3_add(angular_ja, angular_jb), contact_normal);
 
 		// Calculate collision impulse magnitude
-		const f32 collision_impulse_magnitude = (1.0f + elasticity) * normal_speed / (inverse_mass_sum + angular_factor);
-		// Collision impulse is in direction of contact normal
-		const Vec3 collision_impulse = vec3_scale(contact_normal, collision_impulse_magnitude);
+		const real denom = real_add(inverse_mass_sum, angular_factor);
+		if (denom.raw != 0)
+		{
+			const real collision_impulse_magnitude = real_div(real_mul(real_add(REAL_ONE, elasticity), normal_speed), denom);
+			// Collision impulse is in direction of contact normal
+			const Vec3 collision_impulse = vec3_scale(contact_normal, collision_impulse_magnitude);
 
-		// Apply our collision impulses to both bodies
-		physics_body_apply_impulse(body_a, vec3_negate(collision_impulse), point_on_a);
-		physics_body_apply_impulse(body_b, collision_impulse, point_on_b);
+			// Apply our collision impulses to both bodies
+			physics_body_apply_impulse(body_a, vec3_negate(collision_impulse), point_on_a);
+			physics_body_apply_impulse(body_b, collision_impulse, point_on_b);
+		}
 	}
 
 	{	// Friction Impulse
 
 		// Calculate friction values
-		const f32 friction_a = body_a->friction;
-		const f32 friction_b = body_b->friction;
+		const real friction_a = body_a->friction;
+		const real friction_b = body_b->friction;
 		// Total friction is product of both bodies' friction
-		const f32 friction = friction_a * friction_b;
+		const real friction = real_mul(friction_a, friction_b);
 
 		// Scale contact normal based on similarity of contact normal to velocity_a_to_b
 		const Vec3 velocity_normal = vec3_scale(contact_normal, vec3_dot(contact_normal, velocity_a_to_b));
@@ -1138,14 +1250,17 @@ bool physics_contact_resolve(PhysicsContact* in_contact)
 		const Vec3 inertia_a = vec3_cross(mat3_mul_vec3(inverse_inertia_tensor_a, vec3_cross(ra, relative_velocity_tangent)), ra);
 		const Vec3 inertia_b = vec3_cross(mat3_mul_vec3(inverse_inertia_tensor_b, vec3_cross(rb, relative_velocity_tangent)), rb);
 		// Compute final inverse inertia
-		const f32 inverse_inertia = vec3_dot(vec3_add(inertia_a, inertia_b), relative_velocity_tangent);
+		const real inverse_inertia = vec3_dot(vec3_add(inertia_a, inertia_b), relative_velocity_tangent);
 
-		// Reduce mass by inverse_inertia
-		const f32 reduced_mass = 1.0f / (inverse_mass_sum + inverse_inertia);
-		// Use reduced mass to compute friction impulse
-		const Vec3 friction_impulse = vec3_scale(velocity_tangent, reduced_mass * friction);
-		physics_body_apply_impulse(body_a, vec3_negate(friction_impulse), point_on_a);
-		physics_body_apply_impulse(body_b, friction_impulse, point_on_b);
+		const real denom = real_add(inverse_mass_sum, inverse_inertia);
+		if (denom.raw != 0)
+		{
+			const real reduced_mass = real_div(REAL_ONE, denom);
+			// Use reduced mass to compute friction impulse
+			const Vec3 friction_impulse = vec3_scale(velocity_tangent, real_mul(reduced_mass, friction));
+			physics_body_apply_impulse(body_a, vec3_negate(friction_impulse), point_on_a);
+			physics_body_apply_impulse(body_b, friction_impulse, point_on_b);
+		}
 	}
 	return true;
 }
@@ -1162,7 +1277,7 @@ typedef struct PhysicsConstraintDistance
 {
 	MatMN jacobian;
 	VecN cached_lambda;
-	f32 baumgarte_bias;
+	real baumgarte_bias;
 } PhysicsConstraintDistance;
 
 typedef struct PhysicsConstraintOrientation
@@ -1183,22 +1298,22 @@ typedef struct PhysicsConstraintHinge
 {
 	Quat initial_relative;
 	bool limited;
-	f32 min_angle, max_angle;
-	f32 angle; // Continuous signed twist across the +/-pi boundary.
-	optional(f32) motor_speed; // Target omega_B - omega_A along the hinge axis, in radians/second.
-	optional(f32) initial_motor_speed;
+	real min_angle, max_angle;
+	real angle; // Continuous signed twist across the +/-pi boundary.
+	optional(real) motor_speed; // Target omega_B - omega_A along the hinge axis, in radians/second.
+	optional(real) initial_motor_speed;
 
 	// Prepared once per step, in world space.
 	PhysicsPivotSolver pivot;
 	Vec3 axis, swing_target;
-	f32 min_speed, max_speed, stop_impulse;
+	real min_speed, max_speed, stop_impulse;
 	Mat3 angular_mass;
 } PhysicsConstraintHinge;
 
 typedef struct PhysicsCVAngularRow
 {
 	Vec3 direction, velocity_per_impulse;
-	f32 effective_mass, min_speed, max_speed, impulse;
+	real effective_mass, min_speed, max_speed, impulse;
 } PhysicsCVAngularRow;
 
 typedef struct PhysicsConstraintConstantVelocity
@@ -1328,7 +1443,7 @@ void physics_constraint_apply_impulses(PhysicsConstraint* in_constraint, const V
 	physics_body_apply_impulse_angular(body_b, torque_internal_b);
 }
 
-static Mat3 physics_pivot_prepare(PhysicsConstraint* joint, PhysicsPivotSolver* p, f32 dt)
+static Mat3 physics_pivot_prepare(PhysicsConstraint* joint, PhysicsPivotSolver* p, real dt)
 {
 	PhysicsBody* a = joint->body_a;
 	PhysicsBody* b = joint->body_b;
@@ -1336,7 +1451,7 @@ static Mat3 physics_pivot_prepare(PhysicsConstraint* joint, PhysicsPivotSolver* 
 	const Vec3 anchor_b = physics_body_local_to_world_space(b, joint->anchor_b);
 	p->offset_a = vec3_sub(anchor_a, physics_body_get_center_of_mass_world(a));
 	p->offset_b = vec3_sub(anchor_b, physics_body_get_center_of_mass_world(b));
-	p->pivot_target = vec3_scale(vec3_sub(anchor_a, anchor_b), 0.2f / dt);
+	p->pivot_target = vec3_scale(vec3_sub(anchor_a, anchor_b), real_div(REAL(0.2), dt));
 
 	const Mat3 inertia_a = physics_body_get_inverse_inertia_tensor_world(a);
 	const Mat3 inertia_b = physics_body_get_inverse_inertia_tensor_world(b);
@@ -1347,7 +1462,7 @@ static Mat3 physics_pivot_prepare(PhysicsConstraint* joint, PhysicsPivotSolver* 
 		const Vec3 spin_a = mat3_mul_vec3(inertia_a, vec3_cross(p->offset_a, unit));
 		const Vec3 spin_b = mat3_mul_vec3(inertia_b, vec3_cross(p->offset_b, unit));
 		p->angular_response_to_point.columns[i] = vec3_add(spin_a, spin_b);
-		point_response.columns[i] = vec3_add(vec3_scale(unit, a->inverse_mass + b->inverse_mass),
+		point_response.columns[i] = vec3_add(vec3_scale(unit, real_add(a->inverse_mass, b->inverse_mass)),
 			vec3_add(vec3_cross(spin_a, p->offset_a), vec3_cross(spin_b, p->offset_b)));
 	}
 	const optional(Mat3) pivot_mass = mat3_inverse(point_response);
@@ -1386,36 +1501,36 @@ static void physics_pivot_apply(PhysicsConstraint* joint, const PhysicsPivotSolv
 	physics_body_apply_impulse_angular(b, vec3_add(torque, vec3_cross(p->offset_b, point)));
 }
 
-static void physics_hinge_pre_solve(PhysicsConstraint* joint, f32 dt)
+static void physics_hinge_pre_solve(PhysicsConstraint* joint, real dt)
 {
 	PhysicsBody* a = joint->body_a;
 	PhysicsBody* b = joint->body_b;
 	PhysicsConstraintHinge* h = &joint->hinge;
 	h->axis = quat_rotate_vec3(a->orientation, joint->axis_a);
-	const f32 beta = 0.2f;
+	const real beta = REAL(0.2);
 
 	// Split the change from the creation pose into swing and twist about A's local axis.
 	Quat delta = quat_mul(quat_mul(quat_inverse(a->orientation), b->orientation), quat_conjugate(h->initial_relative));
-	if (delta.w < 0.0f) { delta = quat_scale(delta, -1.0f); }
-	const f32 axial = vec3_dot(joint->axis_a, vec3_new(delta.x, delta.y, delta.z));
+	if (delta.w.raw < 0) { delta = quat_scale(delta, REAL_NEG_ONE); }
+	const real axial = vec3_dot(joint->axis_a, vec3_new(delta.x, delta.y, delta.z));
 	const Vec3 twist_vector = vec3_scale(joint->axis_a, axial);
 	const Quat twist = {twist_vector.x, twist_vector.y, twist_vector.z, delta.w};
-	const bool has_twist = quat_size_squared(twist) > 1e-12f;
+	const bool has_twist = real_gt(quat_size(twist), REAL(1e-6));
 	const Quat swing = has_twist ? quat_mul(delta, quat_conjugate(quat_normalize(twist))) : delta;
-	h->swing_target = quat_rotate_vec3(a->orientation, vec3_scale(vec3_new(swing.x, swing.y, swing.z), -2.0f * beta / dt));
+	h->swing_target = quat_rotate_vec3(a->orientation, vec3_scale(vec3_new(swing.x, swing.y, swing.z), real_div(real_neg(real_double(beta)), dt)));
 	if (h->limited)
 	{
 		if (has_twist)
 		{
-			const f32 principal = 2.0f * atan2f(axial, delta.w);
-			h->angle += remainderf(principal - h->angle, 2.0f * PI);
+			const real principal = real_double(real_atan2(axial, delta.w));
+			h->angle = real_add(h->angle, real_remainder(real_sub(principal, h->angle), REAL_TWO_PI));
 		}
-		h->stop_impulse = 0.0f;
+		h->stop_impulse = REAL_ZERO;
 		// Allow approach up to a stop this step, or correct an existing violation gradually.
-		const f32 lower = h->min_angle - h->angle;
-		const f32 upper = h->max_angle - h->angle;
-		h->min_speed = lower * (lower > 0.0f ? beta : 1.0f) / dt;
-		h->max_speed = upper * (upper < 0.0f ? beta : 1.0f) / dt;
+		const real lower = real_sub(h->min_angle, h->angle);
+		const real upper = real_sub(h->max_angle, h->angle);
+		h->min_speed = real_div(real_mul(lower, lower.raw > 0 ? beta : REAL_ONE), dt);
+		h->max_speed = real_div(real_mul(upper, upper.raw < 0 ? beta : REAL_ONE), dt);
 	}
 
 	const Mat3 angular_response = physics_pivot_prepare(joint, &h->pivot, dt);
@@ -1436,37 +1551,37 @@ static void physics_hinge_solve(PhysicsConstraint* joint)
 	// The free axial speed needs zero drive torque. An ideal motor instead asks
 	// for a prescribed speed, subject to any stops on the hinge.
 	const Vec3 torque_per_speed = mat3_mul_vec3(h->angular_mass, h->axis);
-	const f32 axial_mass = vec3_dot(h->axis, torque_per_speed);
-	if (axial_mass > 0.0f)
+	const real axial_mass = vec3_dot(h->axis, torque_per_speed);
+	if (axial_mass.raw > 0)
 	{
-		f32 speed = -vec3_dot(h->axis, torque) / axial_mass;
+		real speed = real_div(real_neg(vec3_dot(h->axis, torque)), axial_mass);
 		if (optional_is_set(h->motor_speed))
 		{
 			speed = optional_get(h->motor_speed);
-			if (h->limited) { speed = CLAMP(speed, h->min_speed, h->max_speed); }
+			if (h->limited) { speed = real_clamp(speed, h->min_speed, h->max_speed); }
 		}
 		else if (h->limited)
 		{
 			// Remove this step's previous stop impulse before deciding whether the stop still bears load.
-			const f32 unloaded_speed = speed - h->stop_impulse / axial_mass;
-			speed = CLAMP(unloaded_speed, h->min_speed, h->max_speed);
-			h->stop_impulse = (speed - unloaded_speed) * axial_mass;
+			const real unloaded_speed = real_sub(speed, real_div(h->stop_impulse, axial_mass));
+			speed = real_clamp(unloaded_speed, h->min_speed, h->max_speed);
+			h->stop_impulse = real_mul(real_sub(speed, unloaded_speed), axial_mass);
 		}
 		torque = vec3_add(torque, vec3_scale(torque_per_speed, speed));
 	}
 	physics_pivot_apply(joint, &h->pivot, point, torque);
 }
 
-static void physics_cv_pre_solve(PhysicsConstraint* joint, f32 dt)
+static void physics_cv_pre_solve(PhysicsConstraint* joint, real dt)
 {
 	PhysicsConstraintConstantVelocity* cv = &joint->cv;
 	const Quat a = joint->body_a->orientation;
 	const Quat relative = quat_mul(quat_inverse(a), joint->body_b->orientation);
 	Quat delta = quat_normalize(quat_mul(relative, quat_conjugate(cv->initial_relative)));
-	if (delta.w < 0.0f) { delta = quat_scale(delta, -1.0f); }
+	if (delta.w.raw < 0) { delta = quat_scale(delta, REAL_NEG_ONE); }
 	const Vec3 vector = vec3_new(delta.x, delta.y, delta.z);
 	const Vec3 axes[] = {joint->axis_a, cv->swing_u, vec3_cross(joint->axis_a, cv->swing_u)};
-	const f32 limits[] = {0.0f, cv->swing_limits.x, cv->swing_limits.y};
+	const real limits[] = {REAL_ZERO, cv->swing_limits.x, cv->swing_limits.y};
 	const Mat3 response = physics_pivot_prepare(joint, &cv->pivot, dt);
 	for (i32 i = 0; i < (cv->limited ? 3 : 1); ++i)
 	{
@@ -1474,26 +1589,26 @@ static void physics_cv_pre_solve(PhysicsConstraint* joint, f32 dt)
 		// Angle = 2 asin(dot(delta.xyz, axis)). Its velocity is the relative
 		// angular velocity projected on this quaternion-dependent unit gradient.
 		const Vec3 axis = axes[i];
-		const f32 component = CLAMP(vec3_dot(vector, axis), -1.0f, 1.0f);
-		const f32 angle = 2.0f * asinf(component);
+		const real component = real_clamp(vec3_dot(vector, axis), REAL_NEG_ONE, REAL_ONE);
+		const real angle = real_double(real_asin(component));
 		const Vec3 gradient = vec3_add(vec3_scale(axis, delta.w), vec3_cross(vector, axis));
-		const Vec3 local = vec3_length_squared(gradient) > 1e-12f ? vec3_normalize(gradient) : axis;
+		const Vec3 local = real_gt(vec3_length(gradient), REAL(1e-6)) ? vec3_normalize(gradient) : axis;
 		row->direction = quat_rotate_vec3(a, local);
 		row->velocity_per_impulse = mat3_mul_vec3(response, row->direction);
-		const f32 inverse_mass = vec3_dot(row->direction, row->velocity_per_impulse);
-		row->effective_mass = inverse_mass > 0.0f ? 1.0f / inverse_mass : 0.0f;
-		row->impulse = 0.0f;
-		const f32 beta = 0.2f;
-		const f32 lower = -limits[i] - angle;
-		const f32 upper =  limits[i] - angle;
-		if (limits[i] == 0.0f)
+		const real inverse_mass = vec3_dot(row->direction, row->velocity_per_impulse);
+		row->effective_mass = inverse_mass.raw > 0 ? real_div(REAL_ONE, inverse_mass) : REAL_ZERO;
+		row->impulse = REAL_ZERO;
+		const real beta = REAL(0.2);
+		const real lower = real_sub(real_neg(limits[i]), angle);
+		const real upper = real_sub(limits[i], angle);
+		if (limits[i].raw == 0)
 		{
-			row->min_speed = row->max_speed = -beta * angle / dt;
+			row->min_speed = row->max_speed = real_div(real_mul(real_neg(beta), angle), dt);
 		}
 		else
 		{
-			row->min_speed = lower * (lower > 0.0f ? beta : 1.0f) / dt;
-			row->max_speed = upper * (upper < 0.0f ? beta : 1.0f) / dt;
+			row->min_speed = real_div(real_mul(lower, lower.raw > 0 ? beta : REAL_ONE), dt);
+			row->max_speed = real_div(real_mul(upper, upper.raw < 0 ? beta : REAL_ONE), dt);
 		}
 	}
 }
@@ -1508,19 +1623,19 @@ static void physics_cv_solve(PhysicsConstraint* joint)
 	for (i32 i = 0; i < (cv->limited ? 3 : 1); ++i)
 	{
 		PhysicsCVAngularRow* row = &cv->rows[i];
-		if (row->effective_mass == 0.0f) { continue; }
-		const f32 speed = vec3_dot(row->direction, velocity);
-		const f32 unloaded = speed - row->impulse / row->effective_mass;
-		const f32 target = CLAMP(unloaded, row->min_speed, row->max_speed);
-		const f32 impulse = (target - speed) * row->effective_mass;
-		row->impulse += impulse;
+		if (row->effective_mass.raw == 0) { continue; }
+		const real speed = vec3_dot(row->direction, velocity);
+		const real unloaded = real_sub(speed, real_div(row->impulse, row->effective_mass));
+		const real target = real_clamp(unloaded, row->min_speed, row->max_speed);
+		const real impulse = real_mul(real_sub(target, speed), row->effective_mass);
+		row->impulse = real_add(row->impulse, impulse);
 		torque = vec3_add(torque, vec3_scale(row->direction, impulse));
 		velocity = vec3_add(velocity, vec3_scale(row->velocity_per_impulse, impulse));
 	}
 	physics_pivot_apply(joint, &cv->pivot, point, torque);
 }
 
-void physics_constraint_pre_solve(PhysicsScene* scene, PhysicsConstraint* in_constraint, const f32 in_delta_time)
+void physics_constraint_pre_solve(PhysicsScene* scene, PhysicsConstraint* in_constraint, const real in_delta_time)
 {
 	PhysicsBody* body_a = in_constraint->body_a;
 	PhysicsBody* body_b = in_constraint->body_b;
@@ -1535,17 +1650,17 @@ void physics_constraint_pre_solve(PhysicsScene* scene, PhysicsConstraint* in_con
 			const Vec3 world_anchor_b = physics_body_local_to_world_space(body_b, in_constraint->anchor_b);
 			const Vec3 r = vec3_sub(world_anchor_b, world_anchor_a);
 			// The Jacobian differentiates squared anchor distance, so slop is squared too.
-			const f32 slop_squared = 0.01f;
-			const f32 beta = 0.05f;
-			const f32 error = fmaxf(0.0f, vec3_length_squared(r) - slop_squared);
-			in_constraint->distance.baumgarte_bias = in_delta_time > 0.0f ? beta * error / in_delta_time : 0.0f;
+			const real slop_squared = REAL(0.01);
+			const real beta = REAL(0.05);
+			const real error = real_max(REAL_ZERO, real_sub(vec3_length_squared(r), slop_squared));
+			in_constraint->distance.baumgarte_bias = in_delta_time.raw > 0 ? real_div(real_mul(beta, error), in_delta_time) : REAL_ZERO;
 
 			const Vec3 ra = vec3_sub(world_anchor_a, physics_body_get_center_of_mass_world(body_a));
 			const Vec3 rb = vec3_sub(world_anchor_b, physics_body_get_center_of_mass_world(body_b));
 			const Vec3 a = world_anchor_a;
 			const Vec3 b = world_anchor_b;
 
-			const Vec3 j1 = vec3_scale(vec3_sub(a,b), 2.0f);
+			const Vec3 j1 = vec3_scale(vec3_sub(a, b), REAL_TWO);
 			jacobian->rows[0].data[0]	= j1.x;
 			jacobian->rows[0].data[1]	= j1.y;
 			jacobian->rows[0].data[2]	= j1.z;
@@ -1555,7 +1670,7 @@ void physics_constraint_pre_solve(PhysicsScene* scene, PhysicsConstraint* in_con
 			jacobian->rows[0].data[4]	= j2.y;
 			jacobian->rows[0].data[5]	= j2.z;
 
-			const Vec3 j3 = vec3_scale(vec3_sub(b,a), 2.0f);
+			const Vec3 j3 = vec3_scale(vec3_sub(b, a), REAL_TWO);
 			jacobian->rows[0].data[6]	= j3.x;
 			jacobian->rows[0].data[7]	= j3.y;
 			jacobian->rows[0].data[8]	= j3.z;
@@ -1588,8 +1703,8 @@ void physics_constraint_pre_solve(PhysicsScene* scene, PhysicsConstraint* in_con
 			const Vec4 target = mat4_mul_vec4(quat_left_matrix(body_a->orientation), vec4_new(rest.x, rest.y, rest.z, rest.w));
 			const Vec4 error = mat4_mul_vec4(quat_right_matrix(quat_inverse(body_b->orientation)), target);
 			// Twice the quaternion vector approximates a small angle. Pick the short arc for drift correction.
-			const f32 beta = 0.2f;
-			const f32 correction = in_delta_time > 0.0f ? copysignf(2.0f * beta, error.w) / in_delta_time : 0.0f;
+			const real beta = REAL(0.2);
+			const real correction = in_delta_time.raw > 0 ? real_div(real_copysign(real_double(beta), error.w), in_delta_time) : REAL_ZERO;
 			lock->target_relative_velocity = vec3_scale(vec3_new(error.x, error.y, error.z), correction);
 
 			// Equal and opposite world-space angular impulses change omega_B - omega_A by this sum.
@@ -1634,8 +1749,8 @@ void physics_constraint_solve(PhysicsScene* scene, PhysicsConstraint* in_constra
 			MatMN j_inv_mass_matrix = matmn_mul_matmn(arena, jacobian, &inv_mass_matrix);
 			MatMN j_w_jt = matmn_mul_matmn(arena, &j_inv_mass_matrix, &jacobian_transpose);
 			VecN j_q_dt = matmn_mul_vecn(arena, jacobian, &q_dt);
-			VecN rhs = vecn_scale(arena, &j_q_dt, -1.0f);
-			rhs.data[0] -= in_constraint->distance.baumgarte_bias;
+			VecN rhs = vecn_scale(arena, &j_q_dt, REAL_NEG_ONE);
+			rhs.data[0] = real_sub(rhs.data[0], in_constraint->distance.baumgarte_bias);
 
 			MatN j_w_jt_matn = matn_from_matmn(arena, &j_w_jt);
 			VecN lambda_n = lcp_gauss_seidel(arena, &j_w_jt_matn, &rhs);
@@ -1670,21 +1785,13 @@ void physics_constraint_solve(PhysicsScene* scene, PhysicsConstraint* in_constra
 
 void physics_constraint_post_solve(PhysicsScene* scene, PhysicsConstraint* in_constraint)
 {
-	PhysicsBody* body_a = in_constraint->body_a;
-	PhysicsBody* body_b = in_constraint->body_b;
-
 	switch (in_constraint->type)
 	{
 		case PHYSICS_CONSTRAINT_TYPE_DISTANCE:
 		{
-			f32* cached_lambda = &in_constraint->distance.cached_lambda.data[0];
-			if (!isfinite(*cached_lambda))
-			{
-				*cached_lambda = 0.0f;
-			}
-
-			const f32 warm_start_limit = 1e5f;
-			*cached_lambda = CLAMP(*cached_lambda, -warm_start_limit, warm_start_limit);
+			real* cached_lambda = &in_constraint->distance.cached_lambda.data[0];
+			const real warm_start_limit = REAL_INT(100000);
+			*cached_lambda = real_clamp(*cached_lambda, real_neg(warm_start_limit), warm_start_limit);
 
 			break;
 		}	
@@ -1703,11 +1810,11 @@ typedef struct PhysicsConstraintPenetration
 	Mat3 basis;                // normal (A to B), then two tangents
 	Mat3 inverse_effective_mass; // contact-space velocity change per unit impulse
 	Vec3 accumulated_impulse;
-	f32 separation_speed;
-	f32 friction;
+	real separation_speed;
+	real friction;
 } PhysicsConstraintPenetration;
 
-PhysicsConstraintPenetration physics_penetration_pre_solve(const PhysicsContact* contact, f32 dt)
+PhysicsConstraintPenetration physics_penetration_pre_solve(const PhysicsContact* contact, real dt)
 {
 	PhysicsBody* a = contact->body_a;
 	PhysicsBody* b = contact->body_b;
@@ -1718,16 +1825,16 @@ PhysicsConstraintPenetration physics_penetration_pre_solve(const PhysicsContact*
 		.body_b = b,
 		.offset_a = vec3_sub(anchor_a, physics_body_get_center_of_mass_world(a)),
 		.offset_b = vec3_sub(anchor_b, physics_body_get_center_of_mass_world(b)),
-		.friction = a->friction * b->friction,
+		.friction = real_mul(a->friction, b->friction),
 	};
 	const Vec3 normal = vec3_negate(contact->normal); // Collision queries report B to A.
 	joint.basis.columns[0] = normal;
 	vec3_get_ortho(normal, &joint.basis.columns[1], &joint.basis.columns[2]);
 
-	const f32 separation = vec3_dot(vec3_sub(anchor_b, anchor_a), normal);
-	const f32 slop = 0.02f;
-	const f32 beta = 0.25f;
-	joint.separation_speed = dt > 0.0f ? beta * fmaxf(0.0f, -separation - slop) / dt : 0.0f;
+	const real separation = vec3_dot(vec3_sub(anchor_b, anchor_a), normal);
+	const real slop = REAL(0.02);
+	const real beta = REAL(0.25);
+	joint.separation_speed = dt.raw > 0 ? real_div(real_mul(beta, real_max(REAL_ZERO, real_sub(real_neg(separation), slop))), dt) : REAL_ZERO;
 
 	const Mat3 inertia_a = physics_body_get_inverse_inertia_tensor_world(a);
 	const Mat3 inertia_b = physics_body_get_inverse_inertia_tensor_world(b);
@@ -1738,21 +1845,21 @@ PhysicsConstraintPenetration physics_penetration_pre_solve(const PhysicsContact*
 		const Vec3 spin_a = mat3_mul_vec3(inertia_a, vec3_cross(joint.offset_a, axis));
 		const Vec3 spin_b = mat3_mul_vec3(inertia_b, vec3_cross(joint.offset_b, axis));
 		const Vec3 angular = vec3_add(vec3_cross(spin_a, joint.offset_a), vec3_cross(spin_b, joint.offset_b));
-		const Vec3 response = vec3_add(vec3_scale(axis, a->inverse_mass + b->inverse_mass), angular);
+		const Vec3 response = vec3_add(vec3_scale(axis, real_add(a->inverse_mass, b->inverse_mass)), angular);
 		joint.inverse_effective_mass.columns[i] = mat3_mul_vec3(world_to_contact, response);
 	}
 	return joint;
 }
 
-static Vec3 physics_penetration_limit_impulse(Vec3 impulse, f32 friction)
+static Vec3 physics_penetration_limit_impulse(Vec3 impulse, real friction)
 {
-	impulse.x = fmaxf(0.0f, impulse.x);
-	const f32 limit = fmaxf(0.0f, friction) * impulse.x;
-	const f32 magnitude = hypotf(impulse.y, impulse.z);
-	if (magnitude > limit)
+	impulse.x = real_max(REAL_ZERO, impulse.x);
+	const real limit = real_mul(real_max(REAL_ZERO, friction), impulse.x);
+	const real magnitude = real_hypot(impulse.y, impulse.z);
+	if (real_gt(magnitude, limit))
 	{
-		impulse.y *= limit / magnitude;
-		impulse.z *= limit / magnitude;
+		impulse.y = real_mul_div(impulse.y, limit, magnitude);
+		impulse.z = real_mul_div(impulse.z, limit, magnitude);
 	}
 	return impulse;
 }
@@ -1770,21 +1877,21 @@ void physics_penetration_solve(PhysicsConstraintPenetration* joint)
 	const Vec3 velocity_b = physics_body_velocity_at_offset(joint->body_b, joint->offset_b);
 	Vec3 velocity = mat3_mul_vec3(mat3_transpose(joint->basis), vec3_sub(velocity_b, velocity_a));
 	const Mat3 k = joint->inverse_effective_mass;
-	if (k.d[0][0] <= 0.0f) { return; }
+	if (k.d[0][0].raw <= 0) { return; }
 
 	const Vec3 old = joint->accumulated_impulse;
 	Vec3 next = old;
-	next.x = fmaxf(0.0f, old.x + (joint->separation_speed - velocity.x) / k.d[0][0]);
-	velocity = vec3_add(velocity, vec3_scale(k.columns[0], next.x - old.x));
+	next.x = real_max(REAL_ZERO, real_add(old.x, real_div(real_sub(joint->separation_speed, velocity.x), k.d[0][0])));
+	velocity = vec3_add(velocity, vec3_scale(k.columns[0], real_sub(next.x, old.x)));
 
 	// Solve the two coupled tangent rows and project onto the Coulomb friction disk.
-	if (joint->friction > 0.0f)
+	if (joint->friction.raw > 0)
 	{
-		const f32 det = k.d[1][1] * k.d[2][2] - k.d[1][2] * k.d[2][1];
-		if (det > 0.0f)
+		const real det = real_sub(real_mul(k.d[1][1], k.d[2][2]), real_mul(k.d[1][2], k.d[2][1]));
+		if (det.raw > 0)
 		{
-			next.y -= (k.d[2][2] * velocity.y - k.d[2][1] * velocity.z) / det;
-			next.z -= (k.d[1][1] * velocity.z - k.d[1][2] * velocity.y) / det;
+			next.y = real_sub(next.y, real_div(real_sub(real_mul(k.d[2][2], velocity.y), real_mul(k.d[2][1], velocity.z)), det));
+			next.z = real_sub(next.z, real_div(real_sub(real_mul(k.d[1][1], velocity.z), real_mul(k.d[1][2], velocity.y)), det));
 		}
 	}
 	next = physics_penetration_limit_impulse(next, joint->friction);
@@ -1793,7 +1900,7 @@ void physics_penetration_solve(PhysicsConstraintPenetration* joint)
 }
 
 enum { PHYSICS_MANIFOLD_CAPACITY = 4 };
-static const f32 physics_contact_match_distance = 0.02f;
+static const real physics_contact_match_distance = REAL_CONST(0.02);
 
 typedef struct PhysicsManifoldPoint
 {
@@ -1820,7 +1927,7 @@ static void physics_manifold_merge(PhysicsContactManifold* manifold, const Physi
 	const Vec3 local_b = reversed ? contact->point_on_a_local : contact->point_on_b_local;
 	const Vec3 normal = reversed ? contact->normal : vec3_negate(contact->normal);
 	const Vec3 local_normal = quat_rotate_vec3(quat_inverse(manifold->body_a->orientation), normal);
-	const f32 tolerance_sq = physics_contact_match_distance * physics_contact_match_distance;
+	const real tolerance_sq = real_mul(physics_contact_match_distance, physics_contact_match_distance);
 
 	bool matched = false;
 	i32 retained = 0;
@@ -1831,15 +1938,15 @@ static void physics_manifold_merge(PhysicsContactManifold* manifold, const Physi
 		const Vec3 b = physics_body_local_to_world_space(manifold->body_b, point->local_b);
 		const Vec3 old_normal = quat_rotate_vec3(manifold->body_a->orientation, point->local_normal_a);
 		const Vec3 delta = vec3_sub(b, a);
-		const f32 separation = vec3_dot(delta, old_normal);
+		const real separation = vec3_dot(delta, old_normal);
 		const Vec3 slide = vec3_sub(delta, vec3_scale(old_normal, separation));
-		if (separation > 0.0f || vec3_length_squared(slide) > tolerance_sq ||
-			vec3_dot(local_normal, point->local_normal_a) <= 0.0f)
+		if (separation.raw > 0 || real_gt(vec3_length_squared(slide), tolerance_sq) ||
+			vec3_dot(local_normal, point->local_normal_a).raw <= 0)
 		{
 			continue;
 		}
-		if (vec3_length_squared(vec3_sub(local_a, point->local_a)) < tolerance_sq ||
-			vec3_length_squared(vec3_sub(local_b, point->local_b)) < tolerance_sq)
+		if (real_lt(vec3_length_squared(vec3_sub(local_a, point->local_a)), tolerance_sq) ||
+			real_lt(vec3_length_squared(vec3_sub(local_b, point->local_b)), tolerance_sq))
 		{
 			matched = true;
 		}
@@ -1854,12 +1961,12 @@ static void physics_manifold_merge(PhysicsContactManifold* manifold, const Physi
 	{
 		Vec3 center = local_a;
 		for (i32 i = 0; i < manifold->count; ++i) { center = vec3_add(center, manifold->points[i].local_a); }
-		center = vec3_scale(center, 1.0f / (manifold->count + 1));
-		f32 nearest_sq = vec3_length_squared(vec3_sub(local_a, center));
+		center = vec3_scale(center, real_from_ratio(1, manifold->count + 1));
+		real nearest_sq = vec3_length_squared(vec3_sub(local_a, center));
 		for (i32 i = 0; i < manifold->count; ++i)
 		{
-			const f32 distance_sq = vec3_length_squared(vec3_sub(manifold->points[i].local_a, center));
-			if (distance_sq < nearest_sq)
+			const real distance_sq = vec3_length_squared(vec3_sub(manifold->points[i].local_a, center));
+			if (real_lt(distance_sq, nearest_sq))
 			{
 				slot = i;
 				nearest_sq = distance_sq;
@@ -1876,7 +1983,7 @@ static void physics_manifold_merge(PhysicsContactManifold* manifold, const Physi
 	};
 }
 
-static void physics_manifold_pre_solve(PhysicsContactManifold* manifold, f32 dt, f32 impulse_scale)
+static void physics_manifold_pre_solve(PhysicsContactManifold* manifold, real dt, real impulse_scale)
 {
 	for (i32 i = 0; i < manifold->count; ++i)
 	{
@@ -1910,7 +2017,7 @@ typedef struct PhysicsScene
 	sbuffer(PhysicsConstraint) constraints;
 	sbuffer(PhysicsContactManifold) manifolds;
 	bool recheck_impacts;
-	f32 previous_dt;
+	real previous_dt;
 	Arena* arena;
 } PhysicsScene;
 
@@ -1973,11 +2080,11 @@ PhysicsBody* physics_scene_add_body(PhysicsScene* in_physics_scene, const Physic
 		can reference them even as additional bodies are added.
 		This new body effectively takes ownership of the passed-in data
 	*/
-	assert(in_body->mover.period == 0.0f || (in_body->mover.period > 0.0f && in_body->inverse_mass == 0.0f));
+	assert(in_body->mover.period.raw == 0 || (in_body->mover.period.raw > 0 && in_body->inverse_mass.raw == 0));
 	PhysicsBody* new_body = FCS_MEM_ALLOC_ZEROED(sizeof(PhysicsBody));
 
 	*new_body = *in_body;
-	new_body->mover.elapsed = 0.0;
+	new_body->mover.elapsed = REAL_ZERO;
 	sb_push(in_physics_scene->bodies, new_body);
 	const PhysicsBodyMotion initial = {
 		.position = new_body->position,
@@ -2020,7 +2127,7 @@ void physics_scene_remove_body(PhysicsScene* scene, PhysicsBody* body)
 void physics_scene_reset(PhysicsScene* scene)
 {
 	sb_free(scene->manifolds);
-	scene->previous_dt = 0.0f;
+	scene->previous_dt = REAL_ZERO;
 	for (i32 i = 0; i < sb_count(scene->bodies); ++i)
 	{
 		PhysicsBody* body = scene->bodies[i];
@@ -2029,7 +2136,7 @@ void physics_scene_reset(PhysicsScene* scene)
 		body->orientation = initial.orientation;
 		body->linear_velocity = initial.linear_velocity;
 		body->angular_velocity = initial.angular_velocity;
-		body->mover.elapsed = 0.0;
+		body->mover.elapsed = REAL_ZERO;
 	}
 
 	for (i32 i = 0; i < sb_count(scene->constraints); ++i)
@@ -2039,10 +2146,10 @@ void physics_scene_reset(PhysicsScene* scene)
 		{
 			case PHYSICS_CONSTRAINT_TYPE_DISTANCE:
 				vecn_zero_in_place(&constraint->distance.cached_lambda);
-				constraint->distance.baumgarte_bias = 0.0f;
+				constraint->distance.baumgarte_bias = REAL_ZERO;
 				break;
 			case PHYSICS_CONSTRAINT_TYPE_HINGE:
-				constraint->hinge.angle = 0.0f;
+				constraint->hinge.angle = REAL_ZERO;
 				constraint->hinge.motor_speed = constraint->hinge.initial_motor_speed;
 				break;
 			case PHYSICS_CONSTRAINT_TYPE_CONSTANT_VELOCITY:
@@ -2094,7 +2201,7 @@ PhysicsConstraint physics_constraint_orientation_init(PhysicsBody* body_a, Physi
 // The pivot and axis are specified in world space at creation.
 PhysicsConstraint physics_constraint_hinge_init(PhysicsBody* a, PhysicsBody* b, Vec3 pivot, Vec3 axis)
 {
-	assert(vec3_length_squared(axis) > 0.0f);
+	assert(vec3_length_squared(axis).raw > 0);
 	const Quat inverse_a = quat_inverse(a->orientation);
 	return (PhysicsConstraint){
 		.type = PHYSICS_CONSTRAINT_TYPE_HINGE, .body_a = a, .body_b = b,
@@ -2106,7 +2213,7 @@ PhysicsConstraint physics_constraint_hinge_init(PhysicsBody* a, PhysicsBody* b, 
 }
 
 // Ideal rotary motor: signed target speed in radians/second, pivot and axis in world space.
-PhysicsConstraint physics_constraint_motor_init(PhysicsBody* a, PhysicsBody* b, Vec3 pivot, Vec3 axis, f32 speed)
+PhysicsConstraint physics_constraint_motor_init(PhysicsBody* a, PhysicsBody* b, Vec3 pivot, Vec3 axis, real speed)
 {
 	PhysicsConstraint joint = physics_constraint_hinge_init(a, b, pivot, axis);
 	optional_set(joint.hinge.motor_speed, speed);
@@ -2115,9 +2222,9 @@ PhysicsConstraint physics_constraint_motor_init(PhysicsBody* a, PhysicsBody* b, 
 
 // Signed radians about the hinge axis, measured from the creation pose.
 PhysicsConstraint physics_constraint_limited_hinge_init(PhysicsBody* a, PhysicsBody* b, Vec3 pivot, Vec3 axis,
-	f32 min_angle, f32 max_angle)
+	real min_angle, real max_angle)
 {
-	assert(min_angle >= -PI && min_angle <= max_angle && max_angle <= PI);
+	assert(real_ge(min_angle, real_neg(PI)) && real_le(min_angle, max_angle) && real_le(max_angle, PI));
 	PhysicsConstraint joint = physics_constraint_hinge_init(a, b, pivot, axis);
 	joint.hinge.limited = true;
 	joint.hinge.min_angle = min_angle;
@@ -2128,7 +2235,7 @@ PhysicsConstraint physics_constraint_limited_hinge_init(PhysicsBody* a, PhysicsB
 // The pivot and twist axis are in world space. The creation pose defines zero twist and swing.
 PhysicsConstraint physics_constraint_cv_init(PhysicsBody* a, PhysicsBody* b, Vec3 pivot, Vec3 twist_axis)
 {
-	assert(vec3_length_squared(twist_axis) > 0.0f);
+	assert(vec3_length_squared(twist_axis).raw > 0);
 	const Quat inverse_a = quat_inverse(a->orientation);
 	return (PhysicsConstraint){
 		.type = PHYSICS_CONSTRAINT_TYPE_CONSTANT_VELOCITY, .body_a = a, .body_b = b,
@@ -2143,29 +2250,29 @@ PhysicsConstraint physics_constraint_cv_init(PhysicsBody* a, PhysicsBody* b, Vec
 PhysicsConstraint physics_constraint_limited_cv_init(PhysicsBody* a, PhysicsBody* b, Vec3 pivot, Vec3 twist_axis,
 	Vec3 swing_u, Vec2 half_angles)
 {
-	assert(half_angles.x >= 0 && half_angles.x <= PI && half_angles.y >= 0 && half_angles.y <= PI);
+	assert(half_angles.x.raw >= 0 && real_le(half_angles.x, PI) && half_angles.y.raw >= 0 && real_le(half_angles.y, PI));
 	PhysicsConstraint joint = physics_constraint_cv_init(a, b, pivot, twist_axis);
 	const Vec3 local = quat_rotate_vec3(quat_inverse(a->orientation), swing_u);
 	const Vec3 perpendicular = vec3_plane_projection(local, joint.axis_a);
-	assert(vec3_length_squared(perpendicular) > 1e-12f);
+	assert(real_gt(vec3_length(perpendicular), REAL(1e-6)));
 	joint.cv.swing_u = vec3_normalize(perpendicular);
 	joint.cv.swing_limits = half_angles;
 	joint.cv.limited = true;
 	return joint;
 }
 
-static Bounds physics_body_swept_bounds(const PhysicsBody* body, f32 dt)
+static Bounds physics_body_swept_bounds(const PhysicsBody* body, real dt)
 {
 	Bounds bounds;
-	if (dt > 0.0f && body->inverse_mass > 0.0f && body->shape.type != SHAPE_TYPE_SPHERE &&
-		vec3_length_squared(body->angular_velocity) > 0.0f)
+	if (dt.raw > 0 && body->inverse_mass.raw > 0 && body->shape.type != SHAPE_TYPE_SPHERE &&
+		vec3_length_squared(body->angular_velocity).raw > 0)
 	{
 		// A sphere about the center of mass encloses every intermediate orientation.
 		const bool is_box = body->shape.type == SHAPE_TYPE_BOX;
 		const Bounds local = is_box ? body->shape.box.bounds : body->shape.convex.bounds;
 		const Vec3 center = is_box ? body->shape.box.center_of_mass : body->shape.convex.center_of_mass;
 		const Vec3 reach = vec3_componentwise_max(vec3_sub(center, local.min), vec3_sub(local.max, center));
-		const f32 radius = vec3_length(reach);
+		const real radius = vec3_length(reach);
 		const Vec3 extent = vec3_new(radius, radius, radius);
 		const Vec3 world_center = physics_body_get_center_of_mass_world(body);
 		bounds = (Bounds){ .min = vec3_sub(world_center, extent), .max = vec3_add(world_center, extent) };
@@ -2176,7 +2283,7 @@ static Bounds physics_body_swept_bounds(const PhysicsBody* body, f32 dt)
 	}
 
 	const Vec3 travel = vec3_scale(body->linear_velocity, dt);
-	const Vec3 padding = vec3_new(0.01f, 0.01f, 0.01f);
+	const Vec3 padding = vec3_new(REAL(0.01), REAL(0.01), REAL(0.01));
 	bounds.min = vec3_sub(vec3_add(bounds.min, vec3_componentwise_min(travel, vec3_zero)), padding);
 	bounds.max = vec3_add(vec3_add(bounds.max, vec3_componentwise_max(travel, vec3_zero)), padding);
 	return bounds;
@@ -2193,8 +2300,8 @@ static i32 sweep_entry_compare(const void* lhs, const void* rhs)
 {
 	const SweepEntry* a = lhs;
 	const SweepEntry* b = rhs;
-	if (a->bounds.min.x < b->bounds.min.x) { return -1; }
-	if (a->bounds.min.x > b->bounds.min.x) { return 1; }
+	if (real_lt(a->bounds.min.x, b->bounds.min.x)) { return -1; }
+	if (real_gt(a->bounds.min.x, b->bounds.min.x)) { return 1; }
 	return a->body_idx - b->body_idx;
 }
 
@@ -2220,7 +2327,7 @@ static i32 collision_pair_compare(const void* lhs, const void* rhs)
 	return a->idx_b - b->idx_b;
 }
 
-sbuffer(CollisionPair) physics_scene_broad_phase(PhysicsScene* in_physics_scene, f32 in_delta_time)
+sbuffer(CollisionPair) physics_scene_broad_phase(PhysicsScene* in_physics_scene, real in_delta_time)
 {
 	const i32 count = sb_count(in_physics_scene->bodies);
 	if (count < 2) { return NULL; }
@@ -2233,7 +2340,7 @@ sbuffer(CollisionPair) physics_scene_broad_phase(PhysicsScene* in_physics_scene,
 		entries[i] = (SweepEntry){
 			.bounds = physics_body_swept_bounds(body, in_delta_time),
 			.body_idx = i,
-			.is_dynamic = body->inverse_mass > 0.0f,
+			.is_dynamic = body->inverse_mass.raw > 0,
 		};
 	}
 	qsort(entries, count, sizeof(*entries), sweep_entry_compare);
@@ -2245,7 +2352,7 @@ sbuffer(CollisionPair) physics_scene_broad_phase(PhysicsScene* in_physics_scene,
 		for (i32 j = i + 1; j < count; ++j)
 		{
 			const SweepEntry* b = &entries[j];
-			if (b->bounds.min.x > a->bounds.max.x) { break; }
+			if (real_gt(b->bounds.min.x, a->bounds.max.x)) { break; }
 			if (!a->is_dynamic && !b->is_dynamic) { continue; }
 			if (!bounds_intersect(a->bounds, b->bounds)) { continue; }
 
@@ -2270,15 +2377,15 @@ static i32 physics_impact_compare(const void* lhs, const void* rhs)
 {
 	const PhysicsImpact* a = lhs;
 	const PhysicsImpact* b = rhs;
-	if (a->contact.time_of_impact < b->contact.time_of_impact) { return -1; }
-	if (a->contact.time_of_impact > b->contact.time_of_impact) { return 1; }
+	if (real_lt(a->contact.time_of_impact, b->contact.time_of_impact)) { return -1; }
+	if (real_gt(a->contact.time_of_impact, b->contact.time_of_impact)) { return 1; }
 	return collision_pair_compare(&a->pair, &b->pair);
 }
 
 typedef struct PhysicsImpactState
 {
 	Bounds swept_bounds;
-	f32 advanced_to;
+	real advanced_to;
 	bool had_impact;
 	i32 first_cached_pair; // One-based index, zero ends the list.
 } PhysicsImpactState;
@@ -2293,7 +2400,7 @@ typedef struct PhysicsImpactPose
 } PhysicsImpactPose;
 
 static void physics_recheck_impact(PhysicsScene* scene, CollisionPair pair, PhysicsBody* a, PhysicsBody* b,
-	f32 elapsed, f32 remaining, PhysicsImpactState* states,
+	real elapsed, real remaining, PhysicsImpactState* states,
 	sbuffer(PhysicsImpactPose)* cache, sbuffer(PhysicsImpact)* impacts)
 {
 	PhysicsImpact impact = { .pair = pair };
@@ -2325,7 +2432,7 @@ static void physics_recheck_impact(PhysicsScene* scene, CollisionPair pair, Phys
 			if (!physics_advance_from_gap(a, b, remaining, gap, &impact.contact)) { return; }
 		}
 	}
-	impact.contact.time_of_impact += elapsed;
+	impact.contact.time_of_impact = real_add(impact.contact.time_of_impact, elapsed);
 	impact.contact.body_a = scene->bodies[pair.idx_a];
 	impact.contact.body_b = scene->bodies[pair.idx_b];
 	sb_push(*impacts, impact);
@@ -2340,7 +2447,7 @@ typedef struct PhysicsPairPose
 
 // Finish a congested interval with simultaneous contact constraints. Swept tests
 // still catch incoming bodies, and neighboring contacts can transmit the impulse.
-static void physics_scene_advance_contact_batch(PhysicsScene* scene, f32 dt)
+static void physics_scene_advance_contact_batch(PhysicsScene* scene, real dt)
 {
 	sbuffer(CollisionPair) pairs = physics_scene_broad_phase(scene, dt);
 	sbuffer(PhysicsConstraintPenetration) contacts = NULL;
@@ -2356,7 +2463,7 @@ static void physics_scene_advance_contact_batch(PhysicsScene* scene, f32 dt)
 		else if (!physics_bodies_intersect(a, b, &contact))
 		{
 			const Vec3 gap = vec3_sub(contact.point_on_b_world, contact.point_on_a_world);
-			if (contact.separation_distance <= 0.02f && contact.separation_distance > 0.0f)
+			if (real_le(contact.separation_distance, REAL(0.02)) && contact.separation_distance.raw > 0)
 			{
 				contact.normal = vec3_negate(vec3_normalize(gap));
 			}
@@ -2365,8 +2472,8 @@ static void physics_scene_advance_contact_batch(PhysicsScene* scene, f32 dt)
 		PhysicsConstraintPenetration row = physics_penetration_pre_solve(&contact, dt);
 		const Vec3 anchor_a = physics_body_local_to_world_space(a, contact.point_on_a_local);
 		const Vec3 anchor_b = physics_body_local_to_world_space(b, contact.point_on_b_local);
-		const f32 gap = vec3_dot(vec3_sub(anchor_b, anchor_a), row.basis.columns[0]);
-		if (gap > 0.0f) { row.separation_speed = -gap / dt; }
+		const real gap = vec3_dot(vec3_sub(anchor_b, anchor_a), row.basis.columns[0]);
+		if (gap.raw > 0) { row.separation_speed = real_div(real_neg(gap), dt); }
 		sb_push(contacts, row);
 	}
 	sb_free(pairs);
@@ -2378,7 +2485,7 @@ static void physics_scene_advance_contact_batch(PhysicsScene* scene, f32 dt)
 	for (i32 i = 0; i < sb_count(scene->bodies); ++i) { physics_body_update(scene->bodies[i], dt); }
 }
 
-static void physics_scene_resolve_impacts(PhysicsScene* scene, f32 dt, sbuffer(PhysicsPairPose) poses)
+static void physics_scene_resolve_impacts(PhysicsScene* scene, real dt, sbuffer(PhysicsPairPose) poses)
 {
 	sbuffer(PhysicsImpact) impacts = NULL;
 	sbuffer(CollisionPair) pairs = physics_scene_broad_phase(scene, dt);
@@ -2400,7 +2507,7 @@ static void physics_scene_resolve_impacts(PhysicsScene* scene, f32 dt, sbuffer(P
 		else
 		{
 			PhysicsImpact impact = { .pair = pair };
-			if (physics_bodies_intersect_dt(a, b, dt, &impact.contact) && impact.contact.time_of_impact > 0.0f)
+			if (physics_bodies_intersect_dt(a, b, dt, &impact.contact) && impact.contact.time_of_impact.raw > 0)
 			{
 				sb_push(impacts, impact);
 			}
@@ -2421,9 +2528,9 @@ static void physics_scene_resolve_impacts(PhysicsScene* scene, f32 dt, sbuffer(P
 	// First hits on independent bodies do not spend the repeat-impact budget.
 	const i32 max_repeat_impacts = 32;
 	i32 repeat_impacts = 0;
-	f32 batch_start = dt;
+	real batch_start = dt;
 	sbuffer(PhysicsImpactPose) cache = NULL;
-	f32 cache_time = 0.0f;
+	real cache_time = REAL_ZERO;
 	while (sb_count(impacts) > 0)
 	{
 		i32 next = 0;
@@ -2434,8 +2541,8 @@ static void physics_scene_resolve_impacts(PhysicsScene* scene, f32 dt, sbuffer(P
 
 		PhysicsImpact hit = impacts[next];
 		sb_del(impacts, next);
-		const f32 elapsed = fminf(hit.contact.time_of_impact, dt);
-		if (elapsed != cache_time)
+		const real elapsed = real_min(hit.contact.time_of_impact, dt);
+		if (real_ne(elapsed, cache_time))
 		{
 			cache_time = elapsed;
 			if (sb_count(cache))
@@ -2449,9 +2556,9 @@ static void physics_scene_resolve_impacts(PhysicsScene* scene, f32 dt, sbuffer(P
 		for (i32 k = 0; k < 2; ++k)
 		{
 			const i32 id = participants[k];
-			if (elapsed > states[id].advanced_to)
+			if (real_gt(elapsed, states[id].advanced_to))
 			{
-				physics_body_update(scene->bodies[id], elapsed - states[id].advanced_to);
+				physics_body_update(scene->bodies[id], real_sub(elapsed, states[id].advanced_to));
 				states[id].advanced_to = elapsed;
 			}
 		}
@@ -2468,7 +2575,7 @@ static void physics_scene_resolve_impacts(PhysicsScene* scene, f32 dt, sbuffer(P
 		{
 			const i32 id = participants[k];
 			PhysicsBody* body = scene->bodies[id];
-			if (body->inverse_mass <= 0.0f) { continue; }
+			if (body->inverse_mass.raw <= 0) { continue; }
 
 			// Only predictions involving this body's old trajectory are stale.
 			for (i32 i = sb_count(impacts) - 1; i >= 0; --i)
@@ -2476,7 +2583,7 @@ static void physics_scene_resolve_impacts(PhysicsScene* scene, f32 dt, sbuffer(P
 				if (impacts[i].pair.idx_a == id || impacts[i].pair.idx_b == id) { sb_del(impacts, i); }
 			}
 			states[id].had_impact = true;
-			const f32 remaining = dt - elapsed;
+			const real remaining = real_sub(dt, elapsed);
 			states[id].swept_bounds = physics_body_swept_bounds(body, remaining);
 			for (i32 j = 0; j < count; ++j)
 			{
@@ -2485,10 +2592,10 @@ static void physics_scene_resolve_impacts(PhysicsScene* scene, f32 dt, sbuffer(P
 				if (!bounds_intersect(states[id].swept_bounds, states[j].swept_bounds)) { continue; }
 
 				PhysicsBody predicted_other;
-				if (elapsed > states[j].advanced_to)
+				if (real_gt(elapsed, states[j].advanced_to))
 				{
 					predicted_other = *other;
-					physics_body_update(&predicted_other, elapsed - states[j].advanced_to);
+					physics_body_update(&predicted_other, real_sub(elapsed, states[j].advanced_to));
 					other = &predicted_other;
 				}
 				const CollisionPair pair = { MIN(id, j), MAX(id, j) };
@@ -2501,23 +2608,23 @@ static void physics_scene_resolve_impacts(PhysicsScene* scene, f32 dt, sbuffer(P
 	sb_free(impacts);
 	for (i32 i = 0; i < count; ++i)
 	{
-		const f32 remaining = states ? batch_start - states[i].advanced_to : dt;
-		if (remaining > 0.0f) { physics_body_update(scene->bodies[i], remaining); }
+		const real remaining = states ? real_sub(batch_start, states[i].advanced_to) : dt;
+		if (remaining.raw > 0) { physics_body_update(scene->bodies[i], remaining); }
 	}
 	sb_free(states);
-	if (batch_start < dt)
+	if (real_lt(batch_start, dt))
 	{
 		// Rebuild the swept contacts halfway through the remaining interval so
 		// velocities transferred through the stack can produce new contacts.
-		const f32 half = (dt - batch_start) * 0.5f;
+		const real half = real_half(real_sub(dt, batch_start));
 		physics_scene_advance_contact_batch(scene, half);
 		physics_scene_advance_contact_batch(scene, half);
 	}
 }
 
-static sbuffer(PhysicsPairPose) physics_scene_collect_pair_poses(PhysicsScene* scene, f32 dt)
+static sbuffer(PhysicsPairPose) physics_scene_collect_pair_poses(PhysicsScene* scene, real dt)
 {
-	sbuffer(CollisionPair) pairs = physics_scene_broad_phase(scene, 0.0f);
+	sbuffer(CollisionPair) pairs = physics_scene_broad_phase(scene, REAL_ZERO);
 	sbuffer(PhysicsPairPose) poses = NULL;
 	sb_reserve(poses, sb_count(pairs));
 	for (i32 i = 0; i < sb_count(pairs); ++i)
@@ -2527,7 +2634,7 @@ static sbuffer(PhysicsPairPose) physics_scene_collect_pair_poses(PhysicsScene* s
 		PhysicsContact contact = { .body_a = a, .body_b = b };
 		const bool spheres = a->shape.type == SHAPE_TYPE_SPHERE && b->shape.type == SHAPE_TYPE_SPHERE;
 		const bool touching = spheres
-			? physics_bodies_intersect_dt(a, b, dt, &contact) && contact.time_of_impact == 0.0f
+			? physics_bodies_intersect_dt(a, b, dt, &contact) && contact.time_of_impact.raw == 0
 			: physics_bodies_intersect(a, b, &contact);
 		if (touching)
 		{
@@ -2546,7 +2653,7 @@ static sbuffer(PhysicsPairPose) physics_scene_collect_pair_poses(PhysicsScene* s
 }
 
 // Single pass: predict each candidate once, before solving contacts and joints.
-static sbuffer(PhysicsImpact) physics_scene_predict_impacts(PhysicsScene* scene, f32 dt)
+static sbuffer(PhysicsImpact) physics_scene_predict_impacts(PhysicsScene* scene, real dt)
 {
 	sbuffer(PhysicsImpact) impacts = NULL;
 	sbuffer(CollisionPair) pairs = physics_scene_broad_phase(scene, dt);
@@ -2555,33 +2662,33 @@ static sbuffer(PhysicsImpact) physics_scene_predict_impacts(PhysicsScene* scene,
 		const CollisionPair pair = pairs[i];
 		PhysicsImpact impact = { .pair = pair };
 		if (!physics_bodies_intersect_dt(scene->bodies[pair.idx_a], scene->bodies[pair.idx_b], dt, &impact.contact)) { continue; }
-		if (impact.contact.time_of_impact == 0.0f) { physics_scene_cache_contact(scene, &impact.contact); }
+		if (impact.contact.time_of_impact.raw == 0) { physics_scene_cache_contact(scene, &impact.contact); }
 		else { sb_push(impacts, impact); }
 	}
 	sb_free(pairs);
 	return impacts;
 }
 
-static void physics_scene_apply_predicted_impacts(PhysicsScene* scene, f32 dt, sbuffer(PhysicsImpact) impacts)
+static void physics_scene_apply_predicted_impacts(PhysicsScene* scene, real dt, sbuffer(PhysicsImpact) impacts)
 {
 	const i32 count = sb_count(impacts);
 	if (count > 1) { qsort(impacts, count, sizeof(*impacts), physics_impact_compare); }
-	f32 elapsed = 0.0f;
+	real elapsed = REAL_ZERO;
 	for (i32 i = 0; i <= count; ++i)
 	{
-		const f32 target = i < count ? impacts[i].contact.time_of_impact : dt;
-		if (target > elapsed)
+		const real target = i < count ? impacts[i].contact.time_of_impact : dt;
+		if (real_gt(target, elapsed))
 		{
-			for (i32 j = 0; j < sb_count(scene->bodies); ++j) { physics_body_update(scene->bodies[j], target - elapsed); }
+			for (i32 j = 0; j < sb_count(scene->bodies); ++j) { physics_body_update(scene->bodies[j], real_sub(target, elapsed)); }
 			elapsed = target;
 		}
 		if (i < count) { physics_contact_resolve(&impacts[i].contact); }
 	}
 }
 
-void physics_scene_update(PhysicsScene* in_physics_scene, f32 in_delta_time)
+void physics_scene_update(PhysicsScene* in_physics_scene, real in_delta_time)
 {
-	if (in_delta_time <= 0.0f) { return; }
+	if (in_delta_time.raw <= 0) { return; }
 	const i32 num_bodies = sb_count(in_physics_scene->bodies);
 
 	// Set velocities before broad phase so sweeps and resting contacts see platform motion.
@@ -2589,21 +2696,19 @@ void physics_scene_update(PhysicsScene* in_physics_scene, f32 in_delta_time)
 	{
 		PhysicsBody* body = in_physics_scene->bodies[body_idx];
 
-		if (body->inverse_mass > 0.f)
+		if (body->inverse_mass.raw > 0)
 		{
-			f32 mass = 1.0f / body->inverse_mass;
-			Vec3 impulse_gravity = vec3_scale(vec3_new(0.f, -10.f, 0.f), mass * in_delta_time);
-			physics_body_apply_impulse_linear(body, impulse_gravity);
+			body->linear_velocity.y = real_sub(body->linear_velocity.y, real_mul(REAL_INT(10), in_delta_time));
 		}
-		else if (body->mover.period > 0.0f)
+		else if (body->mover.period.raw > 0)
 		{
 			PhysicsLinearMover* mover = &body->mover;
-			mover->elapsed = fmod(mover->elapsed + in_delta_time, mover->period);
-			const f64 phase = mover->elapsed / mover->period;
-			const f32 fraction = (f32)(0.5 - 0.5 * cos(2.0 * PI * phase));
+			mover->elapsed = real_fmod(real_add(mover->elapsed, in_delta_time), mover->period);
+			const real phase = real_div(mover->elapsed, mover->period);
+			const real fraction = real_sub(REAL_HALF, real_half(real_cos(real_mul(REAL_TWO_PI, phase))));
 			const Vec3 start = in_physics_scene->initial_motion[body_idx].position;
 			const Vec3 target = vec3_add(start, vec3_scale(mover->travel, fraction));
-			body->linear_velocity = vec3_scale(vec3_sub(target, body->position), 1.0f / in_delta_time);
+			body->linear_velocity = vec3_scale(vec3_sub(target, body->position), real_div(REAL_ONE, in_delta_time));
 		}
 	}
 
@@ -2632,7 +2737,7 @@ void physics_scene_update(PhysicsScene* in_physics_scene, f32 in_delta_time)
 			physics_constraint_pre_solve(in_physics_scene, constraint, in_delta_time);					
 		}
 
-		const f32 impulse_scale = in_physics_scene->previous_dt > 0.0f ? in_delta_time / in_physics_scene->previous_dt : 0.0f;
+		const real impulse_scale = in_physics_scene->previous_dt.raw > 0 ? real_div(in_delta_time, in_physics_scene->previous_dt) : REAL_ZERO;
 		in_physics_scene->previous_dt = in_delta_time;
 		for (i32 i = sb_count(in_physics_scene->manifolds) - 1; i >= 0; --i)
 		{

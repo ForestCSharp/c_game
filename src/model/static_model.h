@@ -10,11 +10,11 @@
 
 typedef struct StaticVertex
 {
-    Vec4 position;
-    Vec4 normal;
-    Vec4 color;
-    Vec2 uv;
-	Vec2 padding;
+    GpuVec4 position;
+    GpuVec4 normal;
+    GpuVec4 color;
+    GpuVec2 uv;
+	GpuVec2 padding;
 } StaticVertex;
 
 typedef struct StaticModel
@@ -118,17 +118,23 @@ bool static_model_load(const char* gltf_path, GpuDevice* in_gpu_device, StaticMo
 					i32 out_index = i + vertex_offset;
 					assert(out_index < out_model->num_vertices);
 
-					Vec4 position = vec4_new(0,0,0,1);
-					memcpy(&position, positions_buffer, positions_byte_stride);
-					out_model->vertices[out_index].position = mat4_mul_vec4(transform, position);
-					out_model->vertices[out_index].position.w = 1.0f;
+					GpuVec4 raw_pos = {0, 0, 0, 1.0f};
+					memcpy(&raw_pos, positions_buffer, positions_byte_stride);
+					Vec4 position = vec4_from_gpu(raw_pos);
+					position.w = REAL_ONE;
+					Vec4 transformed_pos = mat4_mul_vec4(transform, position);
+					transformed_pos.w = REAL_ONE;
+					out_model->vertices[out_index].position = gpu_vec4(transformed_pos);
 
-					Vec4 normal = vec4_new(0,0,0,0);
-					memcpy(&normal, normals_buffer, normals_byte_stride);
-					out_model->vertices[out_index].normal = mat4_mul_vec4(transform, normal);
-					out_model->vertices[out_index].normal.w = 0.0f;
+					GpuVec4 raw_norm = {0, 0, 0, 0.0f};
+					memcpy(&raw_norm, normals_buffer, normals_byte_stride);
+					Vec4 normal = vec4_from_gpu(raw_norm);
+					normal.w = REAL_ZERO;
+					Vec4 transformed_norm = mat4_mul_vec4(transform, normal);
+					transformed_norm.w = REAL_ZERO;
+					out_model->vertices[out_index].normal = gpu_vec4(transformed_norm);
 
-					memcpy(&out_model->vertices[out_index].color, (float[4]){0.8f, 0.2f, 0.2f, 1.0f}, sizeof(float) * 4);
+					out_model->vertices[out_index].color = (GpuVec4){ .x = 0.8f, .y = 0.2f, .z = 0.2f, .w = 1.0f };
 					memcpy(&out_model->vertices[out_index].uv, uvs_buffer, uvs_byte_stride);
 
 					positions_buffer += positions_byte_stride;

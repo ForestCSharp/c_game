@@ -4,15 +4,15 @@
 
 typedef struct GlobalUniformStruct
 {
-	Mat4 view;
-	Mat4 projection;
-	Vec4 eye;
-	Vec4 light_dir;
+	GpuMat4 view;
+	GpuMat4 projection;
+	GpuVec4 eye;
+	GpuVec4 light_dir;
 } GlobalUniformStruct;
 
 typedef struct ObjectUniformStruct
 {
-	Mat4 model;
+	GpuMat4 model;
 	bool is_skinned;
 	u32 padding[3];
 } ObjectUniformStruct;

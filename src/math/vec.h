@@ -1,498 +1,554 @@
 #pragma once
-#include <math.h>
 #include <stdio.h>
 #include "math/basic_math.h"
+
+#include "math/float_vec.h"
+
+// ---- Fixed-Point Vec2 ---- //
 
 typedef union Vec2
 {
 	struct {
-    	f32 x;
-    	f32 y;
+		real x;
+		real y;
 	};
-	f32 v[2];
+	real v[2];
 } Vec2;
 
-const Vec2 vec2_zero = {.x = 0, .y = 0};
+static const Vec2 vec2_zero = { .x = { 0 }, .y = { 0 } };
 
-void vec2_print(const Vec2 vec)
+static inline GpuVec2 gpu_vec2(const Vec2 v)
 {
-    printf("[%f %f] ", vec.x, vec.y);
+	return (GpuVec2){ .x = real_to_f32(v.x), .y = real_to_f32(v.y) };
 }
 
-Vec2 vec2_new(f32 x, f32 y)
+static inline Vec2 vec2_from_gpu(const GpuVec2 v)
 {
-    Vec2 v = {
-        .x = x,
-        .y = y,
-    };
-    return v;
+	return (Vec2){ .x = real_from_f32(v.x), .y = real_from_f32(v.y) };
 }
 
-Vec2 vec2_negate(const Vec2 v)
+static inline void vec2_print(const Vec2 vec)
 {
-    return (Vec2){
-        .x = -v.x,
-        .y = -v.y,
-    };
+	printf("[%f %f] ", real_to_f64(vec.x), real_to_f64(vec.y));
 }
 
-Vec2 vec2_scale(const Vec2 v, f32 a)
+static inline Vec2 vec2_new(real x, real y)
 {
-    return (Vec2){
-        .x = v.x * a,
-        .y = v.y * a,
-    };
+	return (Vec2){ .x = x, .y = y };
 }
 
-Vec2 vec2_add(const Vec2 a, const Vec2 b)
+static inline Vec2 vec2_negate(const Vec2 v)
 {
-    Vec2 result = {
-        .x = a.x + b.x,
-        .y = a.y + b.y,
-    };
-    return result;
+	return (Vec2){ .x = real_neg(v.x), .y = real_neg(v.y) };
 }
 
-Vec2 vec2_sub(const Vec2 a, const Vec2 b)
+static inline Vec2 vec2_scale(const Vec2 v, real a)
 {
-    return vec2_add(a, vec2_negate(b));
+	return (Vec2){ .x = real_mul(v.x, a), .y = real_mul(v.y, a) };
 }
 
-f32 vec2_length_squared(const Vec2 v)
+static inline Vec2 vec2_add(const Vec2 a, const Vec2 b)
 {
-    return v.x * v.x + v.y * v.y;
+	return (Vec2){ .x = real_add(a.x, b.x), .y = real_add(a.y, b.y) };
 }
 
-f32 vec2_length(const Vec2 v)
+static inline Vec2 vec2_sub(const Vec2 a, const Vec2 b)
 {
-    return sqrt(vec2_length_squared(v));
+	return (Vec2){ .x = real_sub(a.x, b.x), .y = real_sub(a.y, b.y) };
 }
 
-Vec2 vec2_normalize(const Vec2 v)
+static inline real vec2_length_squared(const Vec2 v)
 {
-    f32 length = vec2_length(v);
-    return (Vec2){
-        .x = v.x / length,
-        .y = v.y / length,
-    };
+#if USE_FIXED_PRECISION
+	__int128 sum = (__int128)v.x.raw * v.x.raw + (__int128)v.y.raw * v.y.raw;
+	return (real){ .raw = (i64)((sum + ((__int128)1 << (FIXED_FRAC_BITS - 1))) >> FIXED_FRAC_BITS) };
+#else
+	return (real){ .raw = v.x.raw * v.x.raw + v.y.raw * v.y.raw };
+#endif
 }
 
-Vec2 vec2_lerp(const f32 t, const Vec2 a, const Vec2 b)
+static inline real vec2_length(const Vec2 v)
 {
-    return vec2_add(vec2_scale(a, 1.0f - t), vec2_scale(b, t));
+	return real_hypot(v.x, v.y);
 }
 
-Vec2 vec2_rotate(const Vec2 v, const f32 radians)
+static inline Vec2 vec2_normalize(const Vec2 v)
 {
-    return (Vec2){
-        .x = v.x * cos(radians) - v.y * sin(radians),
-        .y = v.x * sin(radians) - v.y * cos(radians),
-    };
+	real length = vec2_length(v);
+	if (length.raw == 0) { return v; }
+	return (Vec2){
+		.x = real_div(v.x, length),
+		.y = real_div(v.y, length),
+	};
 }
 
-bool vec2_is_valid(const Vec2 v)
+static inline Vec2 vec2_lerp(const real t, const Vec2 a, const Vec2 b)
 {
-	if (v.x * 0.f != v.x * 0.f)
-	{
-		return false;
-	}
+	return vec2_add(vec2_scale(a, real_sub(REAL_ONE, t)), vec2_scale(b, t));
+}
 
-	if (v.y * 0.f != v.y * 0.f)
-	{
-		return false;
-	}
+static inline Vec2 vec2_rotate(const Vec2 v, const real radians)
+{
+	real s, c;
+	real_sincos(radians, &s, &c);
+	return (Vec2){
+		.x = real_sub(real_mul(v.x, c), real_mul(v.y, s)),
+		.y = real_sub(real_mul(v.x, s), real_mul(v.y, c)),
+	};
+}
 
+static inline bool vec2_is_valid(const Vec2 v)
+{
+	(void)v;
 	return true;
 }
 
-bool vec2_nearly_equal(const Vec2 a, const Vec2 b)
+static inline bool vec2_nearly_equal(const Vec2 a, const Vec2 b)
 {
-	return 	f32_nearly_equal(a.x, b.x)
-		&&	f32_nearly_equal(a.y, b.y);
+	return real_nearly_equal(a.x, b.x)
+		&& real_nearly_equal(a.y, b.y);
 }
 
-Vec2 vec2_componentwise_min(const Vec2 a, const Vec2 b)
+static inline Vec2 vec2_componentwise_min(const Vec2 a, const Vec2 b)
 {
-	return (Vec2) {
-		.x = a.x < b.x ? a.x : b.x,
-		.y = a.y < b.y ? a.y : b.y,
+	return (Vec2){
+		.x = real_min(a.x, b.x),
+		.y = real_min(a.y, b.y),
 	};
 }
 
-Vec2 vec2_componentwise_max(const Vec2 a, const Vec2 b)
+static inline Vec2 vec2_componentwise_max(const Vec2 a, const Vec2 b)
 {
-	return (Vec2) {
-		.x = a.x > b.x ? a.x : b.x,
-		.y = a.y > b.y ? a.y : b.y,
+	return (Vec2){
+		.x = real_max(a.x, b.x),
+		.y = real_max(a.y, b.y),
 	};
 }
 
-bool vec2_equals(const Vec2 a, const Vec2 b)
+static inline bool vec2_equals(const Vec2 a, const Vec2 b)
 {
-	return a.x == b.x 
-		&& a.y == b.y;
+	return real_eq(a.x, b.x) && real_eq(a.y, b.y);
 }
+
+// ---- Fixed-Point Vec3 ---- //
 
 typedef union Vec3
 {
 	struct {
-    	f32 x;
-    	f32 y;
-    	f32 z;
+		real x;
+		real y;
+		real z;
 	};
-	f32 v[3];
+	real v[3];
 } Vec3;
 
 declare_optional_type(Vec3);
 
-static const Vec3 vec3_zero = {.x = 0, .y = 0, .z = 0};
-static const Vec3 vec3_one = {.x = 1, .y = 1, .z = 1};
+static const Vec3 vec3_zero = { .x = { 0 }, .y = { 0 }, .z = { 0 } };
+static const Vec3 vec3_one  = { .x = { REAL_ONE_RAW }, .y = { REAL_ONE_RAW }, .z = { REAL_ONE_RAW } };
 
-void vec3_print(const Vec3 vec)
+static inline GpuVec3 gpu_vec3(const Vec3 v)
 {
-    printf("[%f %f %f] ", vec.x, vec.y, vec.z);
+	return (GpuVec3){ .x = real_to_f32(v.x), .y = real_to_f32(v.y), .z = real_to_f32(v.z) };
 }
 
-Vec3 vec3_new(f32 x, f32 y, f32 z)
+static inline Vec3 vec3_from_gpu(const GpuVec3 v)
 {
-    Vec3 v = {.x = x, .y = y, .z = z};
-    return v;
+	return (Vec3){ .x = real_from_f32(v.x), .y = real_from_f32(v.y), .z = real_from_f32(v.z) };
 }
 
-Vec3 vec3_negate(const Vec3 v)
+static inline void vec3_print(const Vec3 vec)
 {
-    return (Vec3){
-        .x = -v.x,
-        .y = -v.y,
-        .z = -v.z,
-    };
+	printf("[%f %f %f] ", real_to_f64(vec.x), real_to_f64(vec.y), real_to_f64(vec.z));
 }
 
-Vec3 vec3_scale(const Vec3 v, f32 a)
+static inline Vec3 vec3_new(real x, real y, real z)
 {
-    return (Vec3){
-        .x = v.x * a,
-        .y = v.y * a,
-        .z = v.z * a,
-    };
+	return (Vec3){ .x = x, .y = y, .z = z };
 }
 
-Vec3 vec3_add(const Vec3 a, const Vec3 b)
+static inline Vec3 vec3_negate(const Vec3 v)
 {
-    Vec3 result = {
-        .x = a.x + b.x,
-        .y = a.y + b.y,
-        .z = a.z + b.z,
-    };
-    return result;
+	return (Vec3){ .x = real_neg(v.x), .y = real_neg(v.y), .z = real_neg(v.z) };
 }
 
-Vec3 vec3_sub(const Vec3 a, const Vec3 b)
+static inline Vec3 vec3_scale(const Vec3 v, real a)
 {
-    return vec3_add(a, vec3_negate(b));
+	return (Vec3){
+		.x = real_mul(v.x, a),
+		.y = real_mul(v.y, a),
+		.z = real_mul(v.z, a),
+	};
 }
 
-Vec3 vec3_mul_componentwise(const Vec3 a, const Vec3 b)
+static inline Vec3 vec3_add(const Vec3 a, const Vec3 b)
 {
-	return vec3_new(a.x * b.x, a.y * b.y, a.z * b.z);
+	return (Vec3){
+		.x = real_add(a.x, b.x),
+		.y = real_add(a.y, b.y),
+		.z = real_add(a.z, b.z),
+	};
 }
 
-f32 vec3_dot(const Vec3 a, const Vec3 b)
+static inline Vec3 vec3_sub(const Vec3 a, const Vec3 b)
 {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
+	return (Vec3){
+		.x = real_sub(a.x, b.x),
+		.y = real_sub(a.y, b.y),
+		.z = real_sub(a.z, b.z),
+	};
 }
 
-Vec3 vec3_cross(const Vec3 a, const Vec3 b)
+static inline Vec3 vec3_mul_componentwise(const Vec3 a, const Vec3 b)
 {
-    Vec3 result = {
-        .x = a.y * b.z - a.z * b.y,
-        .y = a.z * b.x - a.x * b.z,
-        .z = a.x * b.y - a.y * b.x,
-    };
-    return result;
+	return (Vec3){
+		.x = real_mul(a.x, b.x),
+		.y = real_mul(a.y, b.y),
+		.z = real_mul(a.z, b.z),
+	};
 }
 
-f32 vec3_length_squared(const Vec3 v)
+static inline real vec3_dot(const Vec3 a, const Vec3 b)
 {
-    return vec3_dot(v, v);
+#if USE_FIXED_PRECISION
+	__int128 sum = (__int128)a.x.raw * b.x.raw
+	             + (__int128)a.y.raw * b.y.raw
+	             + (__int128)a.z.raw * b.z.raw;
+	__int128 half = (__int128)1 << (FIXED_FRAC_BITS - 1);
+	return (real){ .raw = (i64)((sum + half) >> FIXED_FRAC_BITS) };
+#else
+	return (real){ .raw = a.x.raw * b.x.raw + a.y.raw * b.y.raw + a.z.raw * b.z.raw };
+#endif
 }
 
-f32 vec3_length(const Vec3 v)
+static inline Vec3 vec3_cross(const Vec3 a, const Vec3 b)
 {
-    return sqrt(vec3_length_squared(v));
+#if USE_FIXED_PRECISION
+	__int128 cx = (__int128)a.y.raw * b.z.raw - (__int128)a.z.raw * b.y.raw;
+	__int128 cy = (__int128)a.z.raw * b.x.raw - (__int128)a.x.raw * b.z.raw;
+	__int128 cz = (__int128)a.x.raw * b.y.raw - (__int128)a.y.raw * b.x.raw;
+	__int128 half = (__int128)1 << (FIXED_FRAC_BITS - 1);
+	return (Vec3){
+		.x = { .raw = (i64)((cx + half) >> FIXED_FRAC_BITS) },
+		.y = { .raw = (i64)((cy + half) >> FIXED_FRAC_BITS) },
+		.z = { .raw = (i64)((cz + half) >> FIXED_FRAC_BITS) },
+	};
+#else
+	return (Vec3){
+		.x = { .raw = a.y.raw * b.z.raw - a.z.raw * b.y.raw },
+		.y = { .raw = a.z.raw * b.x.raw - a.x.raw * b.z.raw },
+		.z = { .raw = a.x.raw * b.y.raw - a.y.raw * b.x.raw },
+	};
+#endif
 }
 
-Vec3 vec3_normalize(const Vec3 v)
+static inline real vec3_length_squared(const Vec3 v)
 {
-    f32 length = vec3_length(v);
-	if (length == 0.f)
+	return vec3_dot(v, v);
+}
+
+static inline real vec3_length(const Vec3 v)
+{
+#if USE_FIXED_PRECISION
+	u64 ax = (u64)(v.x.raw < 0 ? -v.x.raw : v.x.raw);
+	u64 ay = (u64)(v.y.raw < 0 ? -v.y.raw : v.y.raw);
+	u64 az = (u64)(v.z.raw < 0 ? -v.z.raw : v.z.raw);
+	// Guard against 128-bit overflow if any component >= 2^62
+	if ((ax | ay | az) >= ((u64)1 << 61))
+	{
+		unsigned __int128 sum = ((unsigned __int128)(ax >> 2) * (ax >> 2))
+		                      + ((unsigned __int128)(ay >> 2) * (ay >> 2))
+		                      + ((unsigned __int128)(az >> 2) * (az >> 2));
+		return (real){ .raw = (i64)(real_isqrt128(sum) << 2) };
+	}
+	unsigned __int128 sum = (unsigned __int128)ax * ax
+	                      + (unsigned __int128)ay * ay
+	                      + (unsigned __int128)az * az;
+	return (real){ .raw = (i64)real_isqrt128(sum) };
+#else
+	return (real){ .raw = sqrtf(v.x.raw * v.x.raw + v.y.raw * v.y.raw + v.z.raw * v.z.raw) };
+#endif
+}
+
+static inline Vec3 vec3_normalize(const Vec3 v)
+{
+	real length = vec3_length(v);
+	if (length.raw == 0)
 	{
 		return v;
 	}
-
-    return (Vec3){
-        .x = v.x / length,
-        .y = v.y / length,
-        .z = v.z / length,
-    };
+#if USE_FIXED_PRECISION
+	// Single 64-bit hardware division instead of three 128-bit divisions.
+	u64 ulen = (u64)length.raw;
+	int msb = 63 - __builtin_clzll(ulen);
+	u64 denom = msb >= 31 ? (ulen >> (msb - 31)) : (ulen << (31 - msb));
+	u64 inv = (((u64)1 << 63) + (denom >> 1)) / denom;
+	__int128 half = msb > 0 ? ((__int128)1 << (msb - 1)) : 0;
+	__int128 px = (__int128)v.x.raw * inv;
+	__int128 py = (__int128)v.y.raw * inv;
+	__int128 pz = (__int128)v.z.raw * inv;
+	return (Vec3){
+		.x = { .raw = px >= 0 ? (i64)((px + half) >> msb) : -(i64)(((-px) + half) >> msb) },
+		.y = { .raw = py >= 0 ? (i64)((py + half) >> msb) : -(i64)(((-py) + half) >> msb) },
+		.z = { .raw = pz >= 0 ? (i64)((pz + half) >> msb) : -(i64)(((-pz) + half) >> msb) },
+	};
+#else
+	f32 inv = 1.0f / length.raw;
+	return (Vec3){
+		.x = { .raw = v.x.raw * inv },
+		.y = { .raw = v.y.raw * inv },
+		.z = { .raw = v.z.raw * inv },
+	};
+#endif
 }
 
-Vec3 vec3_lerp(const f32 t, const Vec3 a, const Vec3 b)
+static inline Vec3 vec3_lerp(const real t, const Vec3 a, const Vec3 b)
 {
-    return vec3_add(vec3_scale(a, 1.0f - t), vec3_scale(b, t));
+	return vec3_add(vec3_scale(a, real_sub(REAL_ONE, t)), vec3_scale(b, t));
 }
 
-Vec3 vec3_projection(const Vec3 v, const Vec3 dir)
+static inline Vec3 vec3_projection(const Vec3 v, const Vec3 dir)
 {
-    f32 dir_length_squared = vec3_length_squared(dir);
-    return vec3_scale(dir, vec3_dot(v, dir) / dir_length_squared);
+	real dir_length_squared = vec3_length_squared(dir);
+	return vec3_scale(dir, real_div(vec3_dot(v, dir), dir_length_squared));
 }
 
-Vec3 vec3_plane_projection(const Vec3 v, const Vec3 plane_normal)
+static inline Vec3 vec3_plane_projection(const Vec3 v, const Vec3 plane_normal)
 {
-    return vec3_sub(v, vec3_projection(v, plane_normal));
+	return vec3_sub(v, vec3_projection(v, plane_normal));
 }
 
-void vec3_get_ortho(const Vec3 in_vec, Vec3* out_u, Vec3* out_v)
+static inline void vec3_get_ortho(const Vec3 in_vec, Vec3* out_u, Vec3* out_v)
 {
 	const Vec3 n = vec3_normalize(in_vec);
-	const Vec3 w = (n.z * n.z > 0.9f * 0.9f) ? vec3_new(1,0,0) : vec3_new(0,0,1);
-	Vec3 u = vec3_normalize(vec3_cross(w,n));
-	Vec3 v = vec3_normalize(vec3_cross(n,u));
+	const Vec3 w = real_gt(real_mul(n.z, n.z), REAL(0.81))
+		? vec3_new(REAL_ONE, REAL_ZERO, REAL_ZERO)
+		: vec3_new(REAL_ZERO, REAL_ZERO, REAL_ONE);
+	Vec3 u = vec3_normalize(vec3_cross(w, n));
+	Vec3 v = vec3_normalize(vec3_cross(n, u));
 	u = vec3_normalize(vec3_cross(v, n));
 
 	*out_u = u;
 	*out_v = v;
 }
 
-bool vec3_is_valid(const Vec3 v)
+static inline bool vec3_is_valid(const Vec3 v)
 {
-	if (v.x * 0.f != v.x * 0.f)
-	{
-		return false;
-	}
-
-	if (v.y * 0.f != v.y * 0.f)
-	{
-		return false;
-	}
-
-	if (v.z * 0.f != v.z * 0.f)
-	{
-		return false;
-	}
-
+	(void)v;
 	return true;
 }
 
-bool vec3_nearly_equal(const Vec3 a, const Vec3 b)
+static inline bool vec3_nearly_equal(const Vec3 a, const Vec3 b)
 {
-		return 	f32_nearly_equal(a.x, b.x)
-			&&	f32_nearly_equal(a.y, b.y)
-			&&	f32_nearly_equal(a.z, b.z);
+	return real_nearly_equal(a.x, b.x)
+		&& real_nearly_equal(a.y, b.y)
+		&& real_nearly_equal(a.z, b.z);
 }
 
-Vec3 vec3_componentwise_min(const Vec3 a, const Vec3 b)
+static inline Vec3 vec3_componentwise_min(const Vec3 a, const Vec3 b)
 {
-	return (Vec3) {
-		.x = a.x < b.x ? a.x : b.x,
-		.y = a.y < b.y ? a.y : b.y,
-		.z = a.z < b.z ? a.z : b.z,
+	return (Vec3){
+		.x = real_min(a.x, b.x),
+		.y = real_min(a.y, b.y),
+		.z = real_min(a.z, b.z),
 	};
 }
 
-Vec3 vec3_componentwise_max(const Vec3 a, const Vec3 b)
+static inline Vec3 vec3_componentwise_max(const Vec3 a, const Vec3 b)
 {
-	return (Vec3) {
-		.x = a.x > b.x ? a.x : b.x,
-		.y = a.y > b.y ? a.y : b.y,
-		.z = a.z > b.z ? a.z : b.z,
+	return (Vec3){
+		.x = real_max(a.x, b.x),
+		.y = real_max(a.y, b.y),
+		.z = real_max(a.z, b.z),
 	};
 }
 
-bool vec3_equals(const Vec3 a, const Vec3 b)
+static inline bool vec3_equals(const Vec3 a, const Vec3 b)
 {
-	return a.x == b.x 
-		&& a.y == b.y
-		&& a.z == b.z;
+	return real_eq(a.x, b.x) && real_eq(a.y, b.y) && real_eq(a.z, b.z);
 }
+
+// ---- Fixed-Point Vec4 ---- //
 
 typedef union Vec4
 {
 	struct {
-    	f32 x;
-    	f32 y;
-    	f32 z;
-    	f32 w;
+		real x;
+		real y;
+		real z;
+		real w;
 	};
-	f32 v[4];
+	real v[4];
 } Vec4;
 
 declare_optional_type(Vec4);
 
-const Vec4 vec4_zero = {.x = 0, .y = 0, .z = 0, .w = 0};
+static const Vec4 vec4_zero = { .x = { 0 }, .y = { 0 }, .z = { 0 }, .w = { 0 } };
 
-void vec4_print(const Vec4 vec)
+static inline GpuVec4 gpu_vec4(const Vec4 v)
 {
-    printf("[%f %f %f %f] \n", vec.x, vec.y, vec.z, vec.w);
+	return (GpuVec4){
+		.x = real_to_f32(v.x),
+		.y = real_to_f32(v.y),
+		.z = real_to_f32(v.z),
+		.w = real_to_f32(v.w),
+	};
 }
 
-Vec4 vec4_new(f32 x, f32 y, f32 z, f32 w)
+static inline Vec4 vec4_from_gpu(const GpuVec4 v)
 {
-    return (Vec4){.x = x, .y = y, .z = z, .w = w};
+	return (Vec4){
+		.x = real_from_f32(v.x),
+		.y = real_from_f32(v.y),
+		.z = real_from_f32(v.z),
+		.w = real_from_f32(v.w),
+	};
 }
 
-Vec4 vec4_from_vec3(const Vec3 v, const f32 w)
+static inline void vec4_print(const Vec4 vec)
 {
-    return (Vec4){
-        .x = v.x,
-        .y = v.y,
-        .z = v.z,
-        .w = w,
-    };
+	printf("[%f %f %f %f] \n",
+		real_to_f64(vec.x), real_to_f64(vec.y),
+		real_to_f64(vec.z), real_to_f64(vec.w));
 }
 
-Vec4 vec4_negate(const Vec4 v)
+static inline Vec4 vec4_new(real x, real y, real z, real w)
 {
-    return (Vec4){
-        .x = -v.x,
-        .y = -v.y,
-        .z = -v.z,
-        .w = -v.w,
-    };
+	return (Vec4){ .x = x, .y = y, .z = z, .w = w };
 }
 
-Vec4 vec4_scale(const Vec4 v, f32 a)
+static inline Vec4 vec4_from_vec3(const Vec3 v, const real w)
 {
-    return (Vec4){
-        .x = v.x * a,
-        .y = v.y * a,
-        .z = v.z * a,
-        .w = v.w * a,
-    };
+	return (Vec4){ .x = v.x, .y = v.y, .z = v.z, .w = w };
 }
 
-Vec4 vec4_add(const Vec4 a, const Vec4 b)
+static inline Vec4 vec4_negate(const Vec4 v)
 {
-    return (Vec4){
-        .x = a.x + b.x,
-        .y = a.y + b.y,
-        .z = a.z + b.z,
-        .w = a.w + b.w,
-    };
+	return (Vec4){
+		.x = real_neg(v.x),
+		.y = real_neg(v.y),
+		.z = real_neg(v.z),
+		.w = real_neg(v.w),
+	};
 }
 
-Vec4 vec4_sub(const Vec4 a, const Vec4 b)
+static inline Vec4 vec4_scale(const Vec4 v, real a)
 {
-    return vec4_add(a, vec4_negate(b));
+	return (Vec4){
+		.x = real_mul(v.x, a),
+		.y = real_mul(v.y, a),
+		.z = real_mul(v.z, a),
+		.w = real_mul(v.w, a),
+	};
 }
 
-f32 vec4_dot(const Vec4 a, const Vec4 b)
+static inline Vec4 vec4_add(const Vec4 a, const Vec4 b)
 {
-    f32 result = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
-    return result;
+	return (Vec4){
+		.x = real_add(a.x, b.x),
+		.y = real_add(a.y, b.y),
+		.z = real_add(a.z, b.z),
+		.w = real_add(a.w, b.w),
+	};
 }
 
-Vec4 vec4_lerp(const f32 t, const Vec4 a, const Vec4 b)
+static inline Vec4 vec4_sub(const Vec4 a, const Vec4 b)
 {
-    return vec4_add(vec4_scale(a, 1.0f - t), vec4_scale(b, t));
+	return (Vec4){
+		.x = real_sub(a.x, b.x),
+		.y = real_sub(a.y, b.y),
+		.z = real_sub(a.z, b.z),
+		.w = real_sub(a.w, b.w),
+	};
 }
 
-Vec3 vec4_xyz(const Vec4 v)
+static inline real vec4_dot(const Vec4 a, const Vec4 b)
 {
-    return (Vec3){
-        .x = v.x,
-        .y = v.y,
-        .z = v.z,
-    };
+#if USE_FIXED_PRECISION
+	__int128 sum = (__int128)a.x.raw * b.x.raw
+	             + (__int128)a.y.raw * b.y.raw
+	             + (__int128)a.z.raw * b.z.raw
+	             + (__int128)a.w.raw * b.w.raw;
+	return (real){ .raw = (i64)((sum + ((__int128)1 << (FIXED_FRAC_BITS - 1))) >> FIXED_FRAC_BITS) };
+#else
+	return (real){ .raw = a.x.raw * b.x.raw + a.y.raw * b.y.raw + a.z.raw * b.z.raw + a.w.raw * b.w.raw };
+#endif
 }
 
-bool vec4_is_valid(const Vec4 v)
+static inline Vec4 vec4_lerp(const real t, const Vec4 a, const Vec4 b)
 {
-	if (v.x * 0.f != v.x * 0.f)
-	{
-		return false;
-	}
+	return vec4_add(vec4_scale(a, real_sub(REAL_ONE, t)), vec4_scale(b, t));
+}
 
-	if (v.y * 0.f != v.y * 0.f)
-	{
-		return false;
-	}
+static inline Vec3 vec4_xyz(const Vec4 v)
+{
+	return (Vec3){ .x = v.x, .y = v.y, .z = v.z };
+}
 
-	if (v.z * 0.f != v.z * 0.f)
-	{
-		return false;
-	}
-
-	if (v.w * 0.f != v.w * 0.f)
-	{
-		return false;
-	}
-
+static inline bool vec4_is_valid(const Vec4 v)
+{
+	(void)v;
 	return true;
 }
 
-bool vec4_nearly_equal(const Vec4 a, const Vec4 b)
+static inline bool vec4_nearly_equal(const Vec4 a, const Vec4 b)
 {
-	return  f32_nearly_equal(a.x, b.x)
-		&&	f32_nearly_equal(a.y, b.y)
-		&&	f32_nearly_equal(a.z, b.z)
-		&&	f32_nearly_equal(a.w, b.w);
+	return real_nearly_equal(a.x, b.x)
+		&& real_nearly_equal(a.y, b.y)
+		&& real_nearly_equal(a.z, b.z)
+		&& real_nearly_equal(a.w, b.w);
 }
 
-Vec4 vec4_componentwise_min(const Vec4 a, const Vec4 b)
+static inline Vec4 vec4_componentwise_min(const Vec4 a, const Vec4 b)
 {
-	return (Vec4) {
-		.x = a.x < b.x ? a.x : b.x,
-		.y = a.y < b.y ? a.y : b.y,
-		.z = a.z < b.z ? a.z : b.z,
-		.w = a.w < b.w ? a.w : b.w,
+	return (Vec4){
+		.x = real_min(a.x, b.x),
+		.y = real_min(a.y, b.y),
+		.z = real_min(a.z, b.z),
+		.w = real_min(a.w, b.w),
 	};
 }
 
-Vec4 vec4_componentwise_max(const Vec4 a, const Vec4 b)
+static inline Vec4 vec4_componentwise_max(const Vec4 a, const Vec4 b)
 {
-	return (Vec4) {
-		.x = a.x > b.x ? a.x : b.x,
-		.y = a.y > b.y ? a.y : b.y,
-		.z = a.z > b.z ? a.z : b.z,
-		.w = a.w > b.w ? a.w : b.w,
+	return (Vec4){
+		.x = real_max(a.x, b.x),
+		.y = real_max(a.y, b.y),
+		.z = real_max(a.z, b.z),
+		.w = real_max(a.w, b.w),
 	};
 }
 
-bool vec4_equals(const Vec4 a, const Vec4 b)
+static inline bool vec4_equals(const Vec4 a, const Vec4 b)
 {
-	return a.x == b.x 
-		&& a.y == b.y
-		&& a.z == b.z
-		&& a.w == b.w;
+	return real_eq(a.x, b.x) && real_eq(a.y, b.y) && real_eq(a.z, b.z) && real_eq(a.w, b.w);
 }
 
-// f32ing point LHS
+// Fixed-point LHS division
 
-Vec2 f32_div_vec2(f32 a, const Vec2 v)
+static inline Vec2 real_div_vec2(real a, const Vec2 v)
 {
-    return (Vec2){
-        .x = a / v.x,
-        .y = a / v.y,
-    };
+	return (Vec2){
+		.x = real_div(a, v.x),
+		.y = real_div(a, v.y),
+	};
 }
 
-Vec3 f32_div_vec3(f32 a, const Vec3 v)
+static inline Vec3 real_div_vec3(real a, const Vec3 v)
 {
-    return (Vec3){
-        .x = a / v.x,
-        .y = a / v.y,
-        .z = a / v.z,
-    };
+	return (Vec3){
+		.x = real_div(a, v.x),
+		.y = real_div(a, v.y),
+		.z = real_div(a, v.z),
+	};
 }
 
-Vec4 f32_div_vec4(f32 a, const Vec4 v)
+static inline Vec4 real_div_vec4(real a, const Vec4 v)
 {
-    return (Vec4){
-        .x = a / v.x,
-        .y = a / v.y,
-        .z = a / v.z,
-        .w = a / v.w,
-    };
+	return (Vec4){
+		.x = real_div(a, v.x),
+		.y = real_div(a, v.y),
+		.z = real_div(a, v.z),
+		.w = real_div(a, v.w),
+	};
 }

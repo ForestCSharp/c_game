@@ -17,7 +17,7 @@ typedef struct PhysicsBodyRenderData
 
 
 //FCS TODO: move any basic shape generation to its own file
-void append_uv_sphere(Vec3 offset, f32 radius, i32 longitudes, i32 latitudes, sbuffer(StaticVertex)* out_vertices, sbuffer(u32)* out_indices)
+void append_uv_sphere(Vec3 offset, real radius, i32 longitudes, i32 latitudes, sbuffer(StaticVertex)* out_vertices, sbuffer(u32)* out_indices)
 {
 	//Figure out where our indices should start
 	const u32 index_offset = sb_count(*out_vertices);
@@ -25,38 +25,33 @@ void append_uv_sphere(Vec3 offset, f32 radius, i32 longitudes, i32 latitudes, sb
 	latitudes = MAX(2, latitudes);
 	longitudes = MAX(3, longitudes);
 
-	f32 deltaLatitude = PI / (f32) latitudes;
-	f32 deltaLongitude = 2.0f * PI / (f32) longitudes;
+	real deltaLatitude = real_div_i32(PI, latitudes);
+	real deltaLongitude = real_div_i32(REAL_TWO_PI, longitudes);
+	const real lengthInv = real_div(REAL_ONE, radius);
 	
 	for (i32 i = 0; i <= latitudes; ++i)
 	{
-		f32 latitudeAngle = PI / 2.0f - i * deltaLatitude;	/* Starting -pi/2 to pi/2 */
-		f32 xz = radius * cosf(latitudeAngle);			/* r * cos(phi) */
-		f32 y = radius * sinf(latitudeAngle);			/* r * sin(phi )*/
+		real latitudeAngle = real_sub(REAL_HALF_PI, real_mul_i32(deltaLatitude, i));
+		real sin_lat, cos_lat;
+		real_sincos(latitudeAngle, &sin_lat, &cos_lat);
+		real xz = real_mul(radius, cos_lat);
+		real y = real_mul(radius, sin_lat);
 
-		/*
-			* We add (latitudes + 1) vertices per longitude because of equator,
-			* the North pole and South pole are not counted here, as they overlap.
-			* The first and last vertices have same position and normal, but
-			* different tex coords.
-		*/
 		for (i32 j = 0; j <= longitudes; ++j)
 		{
-			f32 longitudeAngle = j * deltaLongitude;
+			real longitudeAngle = real_mul_i32(deltaLongitude, j);
+			real sin_lon, cos_lon;
+			real_sincos(longitudeAngle, &sin_lon, &cos_lon);
 
-			StaticVertex vertex;
-		
-			vertex.position = vec4_from_vec3(offset, 1.0);
-			vertex.position.x += xz * cosf(longitudeAngle);	
-			vertex.position.y += y;
-			vertex.position.z += xz * sinf(longitudeAngle);	/* z = r * sin(phi) */
-			vertex.uv.x = (float) j/longitudes;				/* s */
-			vertex.uv.y = (float) i/latitudes;				/* t */
-
-			const f32 lengthInv = 1.0f / radius; 
-			vertex.normal.x = vertex.position.x * lengthInv;
-			vertex.normal.y = vertex.position.y * lengthInv;
-			vertex.normal.z = vertex.position.z * lengthInv;
+			StaticVertex vertex = {0};
+			Vec3 pos = vec3_new(
+				real_add(offset.x, real_mul(xz, cos_lon)),
+				real_add(offset.y, y),
+				real_add(offset.z, real_mul(xz, sin_lon))
+			);
+			vertex.position = gpu_vec4(vec4_from_vec3(pos, REAL_ONE));
+			vertex.uv = gpu_vec2(vec2_new(real_from_ratio(j, longitudes), real_from_ratio(i, latitudes)));
+			vertex.normal = gpu_vec4(vec4_from_vec3(vec3_scale(pos, lengthInv), REAL_ZERO));
 			sb_push(*out_vertices, vertex);
 		}
 	}
@@ -94,7 +89,7 @@ void append_uv_sphere(Vec3 offset, f32 radius, i32 longitudes, i32 latitudes, sb
 }
 
 //FCS TODO: Fix jagged edges on top and bottom of empty capsule...
-void append_cylinder(Vec3 offset, f32 radius, f32 half_height, i32 longitudes, i32 latitudes, sbuffer(StaticVertex)* out_vertices, sbuffer(u32)* out_indices)
+void append_cylinder(Vec3 offset, real radius, real half_height, i32 longitudes, i32 latitudes, sbuffer(StaticVertex)* out_vertices, sbuffer(u32)* out_indices)
 {
 	//Figure out where our indices should start
 	const u32 index_offset = sb_count(*out_vertices);
@@ -102,32 +97,31 @@ void append_cylinder(Vec3 offset, f32 radius, f32 half_height, i32 longitudes, i
 	latitudes = MAX(2, latitudes);
 	longitudes = MAX(3, longitudes);
 
-	f32 deltaLatitude = PI / (f32) latitudes;
-	f32 deltaLongitude = 2.0f * PI / (f32) longitudes;
+	real deltaLatitude = real_div_i32(PI, latitudes);
+	real deltaLongitude = real_div_i32(REAL_TWO_PI, longitudes);
+	const real lengthInv = real_div(REAL_ONE, radius);
 	
 	for (i32 i = 0; i <= latitudes; ++i)
 	{
-		f32 latitudeAngle = PI / 2.0f - i * deltaLatitude;	
-		f32 xz = radius;	
-		f32 y = half_height * sinf(latitudeAngle);
+		real latitudeAngle = real_sub(REAL_HALF_PI, real_mul_i32(deltaLatitude, i));
+		real xz = radius;
+		real y = real_mul(half_height, real_sin(latitudeAngle));
 
 		for (i32 j = 0; j <= longitudes; ++j)
 		{
-			f32 longitudeAngle = j * deltaLongitude;
+			real longitudeAngle = real_mul_i32(deltaLongitude, j);
+			real sin_lon, cos_lon;
+			real_sincos(longitudeAngle, &sin_lon, &cos_lon);
 
-			StaticVertex vertex;
-		
-			vertex.position = vec4_from_vec3(offset, 1.0);
-			vertex.position.x += xz * cosf(longitudeAngle);	
-			vertex.position.y += y;							
-			vertex.position.z += xz * sinf(longitudeAngle);	
-			vertex.uv.x = (float) j/longitudes;				
-			vertex.uv.y = (float) i/latitudes;				
-
-			const f32 lengthInv = 1.0f / radius; 
-			vertex.normal.x = vertex.position.x * lengthInv;
-			vertex.normal.y = vertex.position.y * lengthInv;
-			vertex.normal.z = vertex.position.z * lengthInv;
+			StaticVertex vertex = {0};
+			Vec3 pos = vec3_new(
+				real_add(offset.x, real_mul(xz, cos_lon)),
+				real_add(offset.y, y),
+				real_add(offset.z, real_mul(xz, sin_lon))
+			);
+			vertex.position = gpu_vec4(vec4_from_vec3(pos, REAL_ONE));
+			vertex.uv = gpu_vec2(vec2_new(real_from_ratio(j, longitudes), real_from_ratio(i, latitudes)));
+			vertex.normal = gpu_vec4(vec4_from_vec3(vec3_scale(pos, lengthInv), REAL_ZERO));
 			sb_push(*out_vertices, vertex);
 		}
 	}
@@ -165,14 +159,14 @@ void append_cylinder(Vec3 offset, f32 radius, f32 half_height, i32 longitudes, i
 
 }
 
-void append_box(const Vec3 axes[3], const float half_extents[3], sbuffer(StaticVertex)* out_vertices, sbuffer(u32)* out_indices)
+void append_box(const Vec3 axes[3], const real half_extents[3], sbuffer(StaticVertex)* out_vertices, sbuffer(u32)* out_indices)
 {
 	u32 index_offset = sb_count(*out_vertices);
 
 	for (i32 axis_idx = 0; axis_idx < 3; ++axis_idx)
 	{
 		Vec3 positive_quad_center = vec3_scale(axes[axis_idx], half_extents[axis_idx]);
-		Vec3 negative_quad_center = vec3_scale(axes[axis_idx], -half_extents[axis_idx]);
+		Vec3 negative_quad_center = vec3_scale(axes[axis_idx], real_neg(half_extents[axis_idx]));
 
 		i32 other_axis_a = (axis_idx + 1) % 3;
 		Vec3 offset_a = vec3_scale(axes[other_axis_a], half_extents[other_axis_a]);
@@ -194,22 +188,22 @@ void append_box(const Vec3 axes[3], const float half_extents[3], sbuffer(StaticV
 
 		Vec2 uvs[8] = 
 		{
-			vec2_new(1.0, 0.0),
-			vec2_new(1.0, 1.0),
-			vec2_new(0.0, 1.0),
-			vec2_new(0.0, 0.0),
-			vec2_new(1.0, 0.0),
-			vec2_new(1.0, 1.0),
-			vec2_new(0.0, 1.0),
-			vec2_new(0.0, 0.0),
+			vec2_new(REAL_ONE,  REAL_ZERO),
+			vec2_new(REAL_ONE,  REAL_ONE),
+			vec2_new(REAL_ZERO, REAL_ONE),
+			vec2_new(REAL_ZERO, REAL_ZERO),
+			vec2_new(REAL_ONE,  REAL_ZERO),
+			vec2_new(REAL_ONE,  REAL_ONE),
+			vec2_new(REAL_ZERO, REAL_ONE),
+			vec2_new(REAL_ZERO, REAL_ZERO),
 		};
 
 		for (i32 vtx_idx = 0; vtx_idx < 8; ++vtx_idx)
 		{
 			StaticVertex vtx = {
-				.position = vec4_from_vec3(positions[vtx_idx], 1.0),	// Set up later
-				.normal = vec4_from_vec3(axes[axis_idx], 0.0),			// Point in direction of axis	
-				.uv = uvs[vtx_idx], 									// Set Up Later
+				.position = gpu_vec4(vec4_from_vec3(positions[vtx_idx], REAL_ONE)),
+				.normal = gpu_vec4(vec4_from_vec3(axes[axis_idx], REAL_ZERO)),
+				.uv = gpu_vec2(uvs[vtx_idx]),
 			};
 			sb_push(*out_vertices, vtx);
 		}

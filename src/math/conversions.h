@@ -1,107 +1,106 @@
-#pragma once 
+#pragma once
 
 #include "vec.h"
 #include "quat.h"
 #include "matrix.h"
 
-//FCS TODO: Move other conversions here
-
-Mat3 quat_to_mat3(const Quat in_q)
+static inline Mat3 quat_to_mat3(const Quat in_q)
 {
 	Quat q = in_q;
 
-    // check normalized
-    if (fabsf(quat_size_squared(q) - 1.0f) > 0.001)
-    {
-        printf("quat_to_mat4 error: quaternion should be normalized \n");
-        q = quat_normalize(q);
-    }
+	// check normalized
+	if (real_gt(real_abs(real_sub(quat_size_squared(q), REAL_ONE)), REAL(0.001)))
+	{
+		printf("quat_to_mat4 error: quaternion should be normalized \n");
+		q = quat_normalize(q);
+	}
 
-    float x = q.x;		float x2 = x * x;
-    float y = q.y;		float y2 = y * y;
-    float z = q.z;		float z2 = z * z;
-    float w = q.w;		float w2 = w * w;
+	real x = q.x; real x2 = real_mul(x, x);
+	real y = q.y; real y2 = real_mul(y, y);
+	real z = q.z; real z2 = real_mul(z, z);
+	real w = q.w;
 
-    float xy = x * y;	float wy = w * y;
-    float wx = w * x;   float yz = y * z;
-    float xz = x * z;   float wz = w * z; 
+	real xy = real_mul(x, y); real wy = real_mul(w, y);
+	real wx = real_mul(w, x); real yz = real_mul(y, z);
+	real xz = real_mul(x, z); real wz = real_mul(w, z);
 
-	return (Mat3) {
+	return (Mat3){
 		.d = {
-			1 - 2 * y2 - 2 * z2,	2 * xy + 2 * wz, 		2 * xz - 2 * wy,
-			2 * xy - 2 * wz,		1 - 2 * x2 - 2 * z2,	2 * yz + 2 * wx,
-			2 * xz + 2 * wy, 		2 * yz - 2 * wx, 		1 - 2 * x2 - 2 * y2
-		}
+			{ real_sub(REAL_ONE, real_double(real_add(y2, z2))), real_double(real_add(xy, wz)),                  real_double(real_sub(xz, wy))                  },
+			{ real_double(real_sub(xy, wz)),                       real_sub(REAL_ONE, real_double(real_add(x2, z2))), real_double(real_add(yz, wx))             },
+			{ real_double(real_add(xz, wy)),                       real_double(real_sub(yz, wx)),                  real_sub(REAL_ONE, real_double(real_add(x2, y2))) },
+		},
 	};
 }
 
-Mat4 quat_to_mat4(const Quat in_q)
+static inline Mat4 quat_to_mat4(const Quat in_q)
 {
 	return mat3_to_mat4(quat_to_mat3(in_q));
 }
 
 // Hamilton products on vectors in (x, y, z, w) order: L(a)b = R(b)a = a*b.
-Mat4 quat_left_matrix(Quat q)
+static inline Mat4 quat_left_matrix(Quat q)
 {
 	return (Mat4){ .d = {
-		{ q.w,  q.z, -q.y, -q.x},
-		{-q.z,  q.w,  q.x, -q.y},
-		{ q.y, -q.x,  q.w, -q.z},
-		{ q.x,  q.y,  q.z,  q.w},
+		{ q.w,           q.z,           real_neg(q.y), real_neg(q.x) },
+		{ real_neg(q.z), q.w,          q.x,            real_neg(q.y) },
+		{ q.y,           real_neg(q.x), q.w,           real_neg(q.z) },
+		{ q.x,           q.y,           q.z,            q.w            },
 	} };
 }
 
-Mat4 quat_right_matrix(Quat q)
+static inline Mat4 quat_right_matrix(Quat q)
 {
 	return (Mat4){ .d = {
-		{ q.w, -q.z,  q.y, -q.x},
-		{ q.z,  q.w, -q.x, -q.y},
-		{-q.y,  q.x,  q.w, -q.z},
-		{ q.x,  q.y,  q.z,  q.w},
+		{ q.w,           real_neg(q.z), q.y,           real_neg(q.x) },
+		{ q.z,           q.w,           real_neg(q.x), real_neg(q.y) },
+		{ real_neg(q.y), q.x,          q.w,            real_neg(q.z) },
+		{ q.x,           q.y,           q.z,            q.w            },
 	} };
 }
 
-Quat mat4_to_quat(const Mat4 in_mat)
+static inline Quat mat4_to_quat(const Mat4 in_mat)
 {
-	const float tr = in_mat.d[0][0] + in_mat.d[1][1] + in_mat.d[2][2];
-	if (tr > 0)
-	{ 
-		const float s = sqrt(tr+1.0) * 2; // S=4*qw 
-		return (Quat) {
-			.x = (in_mat.d[1][2] - in_mat.d[2][1]) / s,
-			.y = (in_mat.d[2][0] - in_mat.d[0][2]) / s,
-			.z = (in_mat.d[0][1] - in_mat.d[1][0]) / s,
-			.w = 0.25 * s,
+	const real tr = real_add(real_add(in_mat.d[0][0], in_mat.d[1][1]), in_mat.d[2][2]);
+	const real quarter = REAL(0.25);
+	if (real_gt(tr, REAL_ZERO))
+	{
+		const real s = real_double(real_sqrt(real_add(tr, REAL_ONE))); // S = 4*qw
+		return (Quat){
+			.x = real_div(real_sub(in_mat.d[1][2], in_mat.d[2][1]), s),
+			.y = real_div(real_sub(in_mat.d[2][0], in_mat.d[0][2]), s),
+			.z = real_div(real_sub(in_mat.d[0][1], in_mat.d[1][0]), s),
+			.w = real_mul(quarter, s),
 		};
 	}
-	else if ((in_mat.d[0][0] > in_mat.d[1][1]) && (in_mat.d[0][0] > in_mat.d[2][2]))
-	{ 
-		float s = sqrt(1.0 + in_mat.d[0][0] - in_mat.d[1][1] - in_mat.d[2][2]) * 2; // S=4*qx 
-		return (Quat) {
-			.x = 0.25 * s,
-			.y = (in_mat.d[1][0] + in_mat.d[0][1]) / s,
-			.z = (in_mat.d[2][0] + in_mat.d[0][2]) / s,
-			.w = (in_mat.d[1][2] - in_mat.d[2][1]) / s,
+	else if (real_gt(in_mat.d[0][0], in_mat.d[1][1]) && real_gt(in_mat.d[0][0], in_mat.d[2][2]))
+	{
+		const real s = real_double(real_sqrt(real_sub(real_sub(real_add(REAL_ONE, in_mat.d[0][0]), in_mat.d[1][1]), in_mat.d[2][2])));
+		return (Quat){
+			.x = real_mul(quarter, s),
+			.y = real_div(real_add(in_mat.d[1][0], in_mat.d[0][1]), s),
+			.z = real_div(real_add(in_mat.d[2][0], in_mat.d[0][2]), s),
+			.w = real_div(real_sub(in_mat.d[1][2], in_mat.d[2][1]), s),
 		};
 	}
-	else if (in_mat.d[1][1] > in_mat.d[2][2])
-	{ 
-		float s = sqrt(1.0 + in_mat.d[1][1] - in_mat.d[0][0] - in_mat.d[2][2]) * 2; // S=4*qy
-		return (Quat) {
-			.x = (in_mat.d[1][0] + in_mat.d[0][1]) / s,
-			.y = 0.25 * s,
-			.z = (in_mat.d[2][1] + in_mat.d[1][2]) / s,
-			.w = (in_mat.d[2][0] - in_mat.d[0][2]) / s,
+	else if (real_gt(in_mat.d[1][1], in_mat.d[2][2]))
+	{
+		const real s = real_double(real_sqrt(real_sub(real_sub(real_add(REAL_ONE, in_mat.d[1][1]), in_mat.d[0][0]), in_mat.d[2][2])));
+		return (Quat){
+			.x = real_div(real_add(in_mat.d[1][0], in_mat.d[0][1]), s),
+			.y = real_mul(quarter, s),
+			.z = real_div(real_add(in_mat.d[2][1], in_mat.d[1][2]), s),
+			.w = real_div(real_sub(in_mat.d[2][0], in_mat.d[0][2]), s),
 		};
 	}
 	else
-	{ 
-		float s = sqrt(1.0 + in_mat.d[2][2] - in_mat.d[0][0] - in_mat.d[1][1]) * 2; // S=4*qz
-		return (Quat) {
-			.x = (in_mat.d[2][0] + in_mat.d[0][2]) / s,
-			.y = (in_mat.d[2][1] + in_mat.d[1][2]) / s,
-			.z = 0.25 * s,
-			.w = (in_mat.d[0][1] - in_mat.d[1][0]) / s,
+	{
+		const real s = real_double(real_sqrt(real_sub(real_sub(real_add(REAL_ONE, in_mat.d[2][2]), in_mat.d[0][0]), in_mat.d[1][1])));
+		return (Quat){
+			.x = real_div(real_add(in_mat.d[2][0], in_mat.d[0][2]), s),
+			.y = real_div(real_add(in_mat.d[2][1], in_mat.d[1][2]), s),
+			.z = real_mul(quarter, s),
+			.w = real_div(real_sub(in_mat.d[0][1], in_mat.d[1][0]), s),
 		};
 	}
 }

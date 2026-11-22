@@ -1,194 +1,238 @@
 #pragma once
 
-#include <math.h>
-
 #include "vec.h"
 #include "math/basic_math.h"
 
 typedef struct Quat
 {
-    float x;
-    float y;
-    float z;
-    float w;
+	real x;
+	real y;
+	real z;
+	real w;
 } Quat;
 
 declare_optional_type(Quat);
 
-const Quat quat_identity = {
-    .x = 0,
-    .y = 0,
-    .z = 0,
-    .w = 1,
+static const Quat quat_identity = {
+	.x = { 0 },
+	.y = { 0 },
+	.z = { 0 },
+	.w = { REAL_ONE_RAW },
 };
 
-void quat_print(const Quat q)
+static inline void quat_print(const Quat q)
 {
-    printf("[%f %f %f] [%f] ", q.x, q.y, q.z, q.w);
+	printf("[%f %f %f] [%f] ",
+		real_to_f64(q.x), real_to_f64(q.y),
+		real_to_f64(q.z), real_to_f64(q.w));
 }
 
 // Construct quaternion from axis angle representation
-Quat quat_new(Vec3 axis, float angle)
+static inline Quat quat_new(Vec3 axis, real angle)
 {
-    axis = vec3_normalize(axis);
-    float s = sinf(angle / 2.0f);
-    return (Quat){
-        .x = axis.x * s,
-        .y = axis.y * s,
-        .z = axis.z * s,
-        .w = cosf(angle / 2.0f),
-    };
+	axis = vec3_normalize(axis);
+	real s, c;
+	real_sincos(real_half(angle), &s, &c);
+	return (Quat){
+		.x = real_mul(axis.x, s),
+		.y = real_mul(axis.y, s),
+		.z = real_mul(axis.z, s),
+		.w = c,
+	};
 }
 
-Quat quat_scale(const Quat q, float s)
+static inline Quat quat_scale(const Quat q, real s)
 {
-    return (Quat){
-        .x = q.x * s,
-        .y = q.y * s,
-        .z = q.z * s,
-        .w = q.w * s,
-    };
+	return (Quat){
+		.x = real_mul(q.x, s),
+		.y = real_mul(q.y, s),
+		.z = real_mul(q.z, s),
+		.w = real_mul(q.w, s),
+	};
 }
 
-float quat_size_squared(const Quat q)
+static inline real quat_size_squared(const Quat q)
 {
-    return q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+#if USE_FIXED_PRECISION
+	__int128 sum = (__int128)q.x.raw * q.x.raw
+	             + (__int128)q.y.raw * q.y.raw
+	             + (__int128)q.z.raw * q.z.raw
+	             + (__int128)q.w.raw * q.w.raw;
+	return (real){ .raw = (i64)((sum + ((__int128)1 << (FIXED_FRAC_BITS - 1))) >> FIXED_FRAC_BITS) };
+#else
+	return (real){ .raw = q.x.raw * q.x.raw + q.y.raw * q.y.raw + q.z.raw * q.z.raw + q.w.raw * q.w.raw };
+#endif
 }
 
-float quat_size(const Quat q)
+static inline real quat_size(const Quat q)
 {
-    return sqrtf(quat_size_squared(q));
+#if USE_FIXED_PRECISION
+	u64 ax = (u64)(q.x.raw < 0 ? -q.x.raw : q.x.raw);
+	u64 ay = (u64)(q.y.raw < 0 ? -q.y.raw : q.y.raw);
+	u64 az = (u64)(q.z.raw < 0 ? -q.z.raw : q.z.raw);
+	u64 aw = (u64)(q.w.raw < 0 ? -q.w.raw : q.w.raw);
+	unsigned __int128 sum = (unsigned __int128)ax * ax
+	                      + (unsigned __int128)ay * ay
+	                      + (unsigned __int128)az * az
+	                      + (unsigned __int128)aw * aw;
+	return (real){ .raw = (i64)real_isqrt128(sum) };
+#else
+	return (real){ .raw = sqrtf(q.x.raw * q.x.raw + q.y.raw * q.y.raw + q.z.raw * q.z.raw + q.w.raw * q.w.raw) };
+#endif
 }
 
-Quat quat_normalize(const Quat q)
+static inline Quat quat_normalize(const Quat q)
 {
-    // FIXME: check size != 0
-    float size = quat_size(q);
-    return quat_scale(q, 1.0f / size);
+	real size = quat_size(q);
+	if (size.raw == 0) { return quat_identity; }
+	return (Quat){
+		.x = real_div(q.x, size),
+		.y = real_div(q.y, size),
+		.z = real_div(q.z, size),
+		.w = real_div(q.w, size),
+	};
 }
 
-Quat quat_conjugate(const Quat q)
+static inline Quat quat_conjugate(const Quat q)
 {
-	return (Quat) {
-		.x = -q.x,
-		.y = -q.y,
-		.z = -q.z,
+	return (Quat){
+		.x = real_neg(q.x),
+		.y = real_neg(q.y),
+		.z = real_neg(q.z),
 		.w = q.w,
 	};
 }
 
-Quat quat_mul(const Quat q1, const Quat q2)
+static inline Quat quat_mul(const Quat q1, const Quat q2)
 {
-    return (Quat){
-        .x = q1.x * q2.w + q1.y * q2.z - q1.z * q2.y + q1.w * q2.x,
-        .y = -q1.x * q2.z + q1.y * q2.w + q1.z * q2.x + q1.w * q2.y,
-        .z = q1.x * q2.y - q1.y * q2.x + q1.z * q2.w + q1.w * q2.z,
-        .w = -q1.x * q2.x - q1.y * q2.y - q1.z * q2.z + q1.w * q2.w,
-    };
+#if USE_FIXED_PRECISION
+	__int128 rx = (__int128)q1.x.raw * q2.w.raw + (__int128)q1.y.raw * q2.z.raw
+	            - (__int128)q1.z.raw * q2.y.raw + (__int128)q1.w.raw * q2.x.raw;
+	__int128 ry = -(__int128)q1.x.raw * q2.z.raw + (__int128)q1.y.raw * q2.w.raw
+	            + (__int128)q1.z.raw * q2.x.raw + (__int128)q1.w.raw * q2.y.raw;
+	__int128 rz = (__int128)q1.x.raw * q2.y.raw - (__int128)q1.y.raw * q2.x.raw
+	            + (__int128)q1.z.raw * q2.w.raw + (__int128)q1.w.raw * q2.z.raw;
+	__int128 rw = -(__int128)q1.x.raw * q2.x.raw - (__int128)q1.y.raw * q2.y.raw
+	            - (__int128)q1.z.raw * q2.z.raw + (__int128)q1.w.raw * q2.w.raw;
+	__int128 half = (__int128)1 << (FIXED_FRAC_BITS - 1);
+	return (Quat){
+		.x = { .raw = (i64)((rx + half) >> FIXED_FRAC_BITS) },
+		.y = { .raw = (i64)((ry + half) >> FIXED_FRAC_BITS) },
+		.z = { .raw = (i64)((rz + half) >> FIXED_FRAC_BITS) },
+		.w = { .raw = (i64)((rw + half) >> FIXED_FRAC_BITS) },
+	};
+#else
+	return (Quat){
+		.x = { .raw =  q1.x.raw * q2.w.raw + q1.y.raw * q2.z.raw - q1.z.raw * q2.y.raw + q1.w.raw * q2.x.raw },
+		.y = { .raw = -q1.x.raw * q2.z.raw + q1.y.raw * q2.w.raw + q1.z.raw * q2.x.raw + q1.w.raw * q2.y.raw },
+		.z = { .raw =  q1.x.raw * q2.y.raw - q1.y.raw * q2.x.raw + q1.z.raw * q2.w.raw + q1.w.raw * q2.z.raw },
+		.w = { .raw = -q1.x.raw * q2.x.raw - q1.y.raw * q2.y.raw - q1.z.raw * q2.z.raw + q1.w.raw * q2.w.raw },
+	};
+#endif
 }
 
-float quat_dot(const Quat a, const Quat b)
+static inline real quat_dot(const Quat a, const Quat b)
 {
-	return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+#if USE_FIXED_PRECISION
+	__int128 sum = (__int128)a.x.raw * b.x.raw
+	             + (__int128)a.y.raw * b.y.raw
+	             + (__int128)a.z.raw * b.z.raw
+	             + (__int128)a.w.raw * b.w.raw;
+	__int128 half = (__int128)1 << (FIXED_FRAC_BITS - 1);
+	return (real){ .raw = (i64)((sum + half) >> FIXED_FRAC_BITS) };
+#else
+	return (real){ .raw = a.x.raw * b.x.raw + a.y.raw * b.y.raw + a.z.raw * b.z.raw + a.w.raw * b.w.raw };
+#endif
 }
 
-Quat quat_add(const Quat a, const Quat b)
+static inline Quat quat_add(const Quat a, const Quat b)
 {
-	return (Quat) {
-		.x = a.x + b.x,
-		.y = a.y + b.y,
-		.z = a.z + b.z,
-		.w = a.w + b.w,
+	return (Quat){
+		.x = real_add(a.x, b.x),
+		.y = real_add(a.y, b.y),
+		.z = real_add(a.z, b.z),
+		.w = real_add(a.w, b.w),
 	};
 }
 
-Quat quat_nlerp(float t, Quat a, Quat b)
+static inline Quat quat_nlerp(real t, Quat a, Quat b)
 {
-    t = CLAMP(t, 0.0f, 1.0f);
+	t = real_clamp(t, REAL_ZERO, REAL_ONE);
 
-    // Ensure shortest path — if quaternions are opposite, flip one
-    if (quat_dot(a, b) < 0.0f)
+	if (real_lt(quat_dot(a, b), REAL_ZERO))
 	{
-        b = quat_scale(b, -1.0f);
+		b = quat_scale(b, REAL_NEG_ONE);
 	}
 
-    // Linear interpolation
-    const Quat r =
-		quat_normalize(
-			quat_add(
-				quat_scale(a, 1.0f - t),
-				quat_scale(b, t)
-			)
-		);
-
-    return r;
+	const Quat r = quat_normalize(
+		quat_add(
+			quat_scale(a, real_sub(REAL_ONE, t)),
+			quat_scale(b, t)
+		)
+	);
+	return r;
 }
 
-Quat quat_slerp(float t, Quat a, Quat b)
+static inline Quat quat_slerp(real t, Quat a, Quat b)
 {
-	t = CLAMP(t, 0.0f, 1.0f);
-	float dot = quat_dot(a,b);
+	t = real_clamp(t, REAL_ZERO, REAL_ONE);
+	real dot = quat_dot(a, b);
 
-	// Take the shortest path
-	if (dot < 0.0f)
+	if (real_lt(dot, REAL_ZERO))
 	{
-		a = quat_scale(a, -1.0f);
-		dot *= -1.0f;
+		a = quat_scale(a, REAL_NEG_ONE);
+		dot = real_neg(dot);
 	}
-	
-	// Ensure dot is within acosf's valid range
-	dot = CLAMP(dot, -1.0f, 1.0f);
 
-    const float angle = acosf(dot);
-    const float denom = sinf(angle);
-	
-	if (f32_nearly_equal(denom, 0.0f))
+	dot = real_clamp(dot, REAL_NEG_ONE, REAL_ONE);
+
+	const real angle = real_acos(dot);
+	const real denom = real_sin(angle);
+
+	if (real_nearly_equal(denom, REAL_ZERO))
 	{
 		return b;
 	}
 
-	Quat a_scaled = quat_scale(a, sin((1-t) * angle));
-	Quat b_scaled = quat_scale(b, sin(t * angle));
-	Quat result = quat_scale(quat_add(a_scaled, b_scaled), 1.0f / denom);
+	Quat a_scaled = quat_scale(a, real_sin(real_mul(real_sub(REAL_ONE, t), angle)));
+	Quat b_scaled = quat_scale(b, real_sin(real_mul(t, angle)));
+	Quat result = quat_scale(quat_add(a_scaled, b_scaled), real_div(REAL_ONE, denom));
 
 	return quat_normalize(result);
 }
 
-Quat quat_inverse(const Quat q)
+static inline Quat quat_inverse(const Quat q)
 {
-    float len_sq = quat_size_squared(q);
-    
-    // Safety check to avoid division by zero
-    if (len_sq < 0.000001f)
+	real len_sq = quat_size_squared(q);
+
+	if (real_lt(len_sq, REAL(0.000001)))
 	{
-        return quat_identity;
-    }
+		return quat_identity;
+	}
 
-    Quat conj = quat_conjugate(q);
-    return quat_scale(conj, 1.0f / len_sq);
+	Quat conj = quat_conjugate(q);
+	return quat_scale(conj, real_div(REAL_ONE, len_sq));
 }
 
-bool quat_nearly_equal(const Quat a, const Quat b)
+static inline bool quat_nearly_equal(const Quat a, const Quat b)
 {
-	return 	f32_nearly_equal(a.x, b.x)
-		&&	f32_nearly_equal(a.y, b.y)
-		&&	f32_nearly_equal(a.z, b.z)
-		&&	f32_nearly_equal(a.w, b.w);
+	return real_nearly_equal(a.x, b.x)
+		&& real_nearly_equal(a.y, b.y)
+		&& real_nearly_equal(a.z, b.z)
+		&& real_nearly_equal(a.w, b.w);
 }
 
-Vec3 quat_rotate_vec3(const Quat q, const Vec3 v)
+static inline Vec3 quat_rotate_vec3(const Quat q, const Vec3 v)
 {
 	const Quat vector_quat = {
 		.x = v.x,
 		.y = v.y,
 		.z = v.z,
-		.w = 0.0f,
+		.w = REAL_ZERO,
 	};
 
 	const Quat q_conjugate = quat_conjugate(q);
-
 	const Quat result_quat = quat_mul(quat_mul(q, vector_quat), q_conjugate);
 
 	return vec3_new(result_quat.x, result_quat.y, result_quat.z);
 }
-

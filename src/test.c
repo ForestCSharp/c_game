@@ -14,6 +14,7 @@
 #include "file_helpers.h"
 #include "truetype.h"
 
+bool test_real_math();
 bool test_mat3_inverse();
 bool test_mat4_inverse();
 bool test_mat4_decompose();
@@ -44,6 +45,7 @@ bool test_kinematic_collider();
 bool test_moving_platform();
 bool test_physics_scene_reset();
 bool test_physics_scene_remove_body();
+bool test_large_floor_collision();
 bool test_arena_create_destroy();
 bool test_arena_alloc();
 bool test_arena_multiple_allocs();
@@ -57,6 +59,7 @@ bool test_ttf_slug_bands();
 int main()
 {
 	bool success = true;
+	success &= test_real_math();
 	success &= test_mat3_inverse();
 	success &= test_mat4_inverse();
 	success &= test_mat4_decompose();
@@ -87,6 +90,7 @@ int main()
 	success &= test_moving_platform();
 	success &= test_physics_scene_reset();
 	success &= test_physics_scene_remove_body();
+	success &= test_large_floor_collision();
 	success &= test_arena_create_destroy();
 	success &= test_arena_alloc();
 	success &= test_arena_multiple_allocs();
@@ -108,15 +112,64 @@ int main()
 	return 0;
 }
 
+bool test_real_math()
+{
+	printf("  test_real_math... ");
+	// Basic arithmetic & rounding
+	assert(real_eq(real_add(REAL(1.5), REAL(2.25)), REAL(3.75)));
+	assert(real_eq(real_sub(REAL(1.5), REAL(2.25)), REAL(-0.75)));
+	assert(real_eq(real_mul(REAL(-3.5), REAL(2.0)), REAL(-7.0)));
+	assert(real_eq(real_div(REAL(-7.0), REAL(2.0)), REAL(-3.5)));
+	assert(real_eq(real_floor(REAL(1.5)), REAL_INT(1)));
+	assert(real_eq(real_floor(REAL(-1.5)), REAL_INT(-2)));
+	assert(real_eq(real_ceil(REAL(1.5)), REAL_INT(2)));
+	assert(real_eq(real_ceil(REAL(-1.5)), REAL_INT(-1)));
+	assert(real_eq(real_round(REAL(1.5)), REAL_INT(2)));
+	assert(real_eq(real_round(REAL(-1.5)), REAL_INT(-2)));
+	assert(real_eq(real_fmod(REAL(5.5), REAL(2.0)), REAL(1.5)));
+	assert(real_eq(real_remainder(REAL(3.5), REAL(2.0)), REAL(-0.5)));
+
+	// Sqrt & hypot
+	assert(real_nearly_equal(real_sqrt(REAL_INT(2)), REAL(1.41421356237)));
+	assert(real_nearly_equal(real_sqrt(REAL_INT(10000)), REAL_INT(100)));
+	assert(real_nearly_equal(real_hypot(REAL_INT(3), REAL_INT(4)), REAL_INT(5)));
+
+	// Trig identities: sin^2 + cos^2 == 1, atan2(sin, cos) == angle, asin(sin(a)) == a
+	for (i32 deg = -360; deg <= 360; deg += 15)
+	{
+		real rad = degrees_to_radians(real_from_i32(deg));
+		real s = real_sin(rad);
+		real c = real_cos(rad);
+		real sum_sq = real_add(real_mul(s, s), real_mul(c, c));
+		assert(real_lt(real_abs(real_sub(sum_sq, REAL_ONE)), REAL(1e-7)));
+		if (deg > -180 && deg < 180)
+		{
+			real recovered = real_atan2(s, c);
+			assert(real_lt(real_abs(real_sub(recovered, rad)), REAL(1e-7)));
+		}
+		if (deg >= -90 && deg <= 90)
+		{
+			assert(real_lt(real_abs(real_sub(real_asin(s), rad)), REAL(1e-6)));
+		}
+		if (deg >= 0 && deg <= 180)
+		{
+			assert(real_lt(real_abs(real_sub(real_acos(c), rad)), REAL(1e-6)));
+		}
+	}
+
+	printf("PASSED\n");
+	return true;
+}
+
 bool test_quat_product_matrices()
 {
 	printf("  test_quat_product_matrices... ");
-	const Quat q = {1, 2, -3, 4};
+	const Quat q = {REAL_INT(1), REAL_INT(2), REAL_INT(-3), REAL_INT(4)};
 	const Vec4 v = vec4_new(q.x, q.y, q.z, q.w);
 	for (i32 i = 0; i < 4; ++i)
 	{
 		Vec4 axis = vec4_zero;
-		axis.v[i] = 1.0f;
+		axis.v[i] = REAL_ONE;
 		const Quat p = {axis.x, axis.y, axis.z, axis.w};
 		const Quat qp = quat_mul(q, p);
 		const Quat pq = quat_mul(p, q);
@@ -134,9 +187,9 @@ bool test_mat3_inverse()
 
 	Mat3 matrix = {
 		.d = {
-			12.0f, 2.0f, 1.0f,
-			0.0f, 0.0f, 1.0f,
-			0.0f, 1.0f, 5.0f
+			{ REAL_INT(12), REAL_INT(2), REAL_INT(1) },
+			{ REAL_INT(0),  REAL_INT(0), REAL_INT(1) },
+			{ REAL_INT(0),  REAL_INT(1), REAL_INT(5) },
 		},
 	};
 
@@ -148,7 +201,7 @@ bool test_mat3_inverse()
 	{
 		for (i32 col = 0; col < 3; ++col)
 		{
-			assert(f32_nearly_equal(result.d[row][col], mat3_identity.d[row][col]));
+			assert(real_nearly_equal(result.d[row][col], mat3_identity.d[row][col]));
 		}
 	}
 
@@ -162,10 +215,10 @@ bool test_mat4_inverse()
 
 	Mat4 matrix = {
 		.d = {
-			12.0f, 2.0f, 1.0f, 1.0f,
-			0.0f, 0.0f, 1.0f, 1.0f,
-			0.0f, 1.0f, 5.0f, 1.0f,
-			11.0f, 1.0f, 0.0f, 10.0f
+			{ REAL_INT(12), REAL_INT(2), REAL_INT(1), REAL_INT(1)  },
+			{ REAL_INT(0),  REAL_INT(0), REAL_INT(1), REAL_INT(1)  },
+			{ REAL_INT(0),  REAL_INT(1), REAL_INT(5), REAL_INT(1)  },
+			{ REAL_INT(11), REAL_INT(1), REAL_INT(0), REAL_INT(10) },
 		},
 	};
 
@@ -176,9 +229,9 @@ bool test_mat4_inverse()
 	for (i32 row = 0; row < 4; ++row)
 	{
 		for (i32 col = 0; col < 4; ++col)
-	  		{
-	  			assert(f32_nearly_equal(result.d[row][col], mat4_identity.d[row][col]));
-	  		}
+		{
+			assert(real_nearly_equal(result.d[row][col], mat4_identity.d[row][col]));
+		}
 	}
 
 	printf("PASSED\n");
@@ -189,13 +242,13 @@ bool test_mat4_decompose()
 {
 	printf("  test_mat4_decompose... ");
 
-	Vec3 scale = vec3_new(1,2,3);
+	Vec3 scale = vec3_new(REAL_INT(1), REAL_INT(2), REAL_INT(3));
 	Mat4 scale_matrix = mat4_scale(scale);
 
-	Quat rotation = quat_new(vec3_new(1, 0, 0), 0.5);
+	Quat rotation = quat_new(vec3_new(REAL_ONE, REAL_ZERO, REAL_ZERO), REAL_HALF);
 	Mat4 rotation_matrix = quat_to_mat4(rotation);
 
-	Vec3 translation = vec3_new(4,5,6);
+	Vec3 translation = vec3_new(REAL_INT(4), REAL_INT(5), REAL_INT(6));
 	Mat4 translation_matrix = mat4_translation(translation);
 
 	Mat4 original_matrix = mat4_mul_mat4(mat4_mul_mat4(scale_matrix, rotation_matrix), translation_matrix);
@@ -215,12 +268,12 @@ bool test_quat_mat_conversions()
 {
 	printf("  test_quat_mat_conversions... ");
 
-	Quat q1 = quat_normalize(quat_new(vec3_new(1, 1, 0), 0.5));
+	Quat q1 = quat_normalize(quat_new(vec3_new(REAL_ONE, REAL_ONE, REAL_ZERO), REAL_HALF));
 	Mat4 m1 = quat_to_mat4(q1);
 	Quat q2 = mat4_to_quat(m1);
 	Mat4 m2 = quat_to_mat4(q2);
 
-	bool result = quat_nearly_equal(q1, q2) && mat4_nearly_equal(m1,m2);
+	bool result = quat_nearly_equal(q1, q2) && mat4_nearly_equal(m1, m2);
 
 	printf("PASSED\n");
 	return result;
@@ -296,18 +349,18 @@ bool test_matn_mul_matn()
     // A*B = [[1*5+2*7, 1*6+2*8],[3*5+4*7, 3*6+4*8]]
     //      = [[19,22],[43,50]]
     MatN a = matn_new(arena, 2);
-    a.rows[0].data[0] = 1.0f; a.rows[0].data[1] = 2.0f;
-    a.rows[1].data[0] = 3.0f; a.rows[1].data[1] = 4.0f;
+    a.rows[0].data[0] = REAL_INT(1); a.rows[0].data[1] = REAL_INT(2);
+    a.rows[1].data[0] = REAL_INT(3); a.rows[1].data[1] = REAL_INT(4);
 
     MatN b = matn_new(arena, 2);
-    b.rows[0].data[0] = 5.0f; b.rows[0].data[1] = 6.0f;
-    b.rows[1].data[0] = 7.0f; b.rows[1].data[1] = 8.0f;
+    b.rows[0].data[0] = REAL_INT(5); b.rows[0].data[1] = REAL_INT(6);
+    b.rows[1].data[0] = REAL_INT(7); b.rows[1].data[1] = REAL_INT(8);
 
     MatN c = matn_mul_matn(arena, &a, &b);
-    assert(f32_nearly_equal(c.rows[0].data[0], 19.0f));
-    assert(f32_nearly_equal(c.rows[0].data[1], 22.0f));
-    assert(f32_nearly_equal(c.rows[1].data[0], 43.0f));
-    assert(f32_nearly_equal(c.rows[1].data[1], 50.0f));
+    assert(real_nearly_equal(c.rows[0].data[0], REAL_INT(19)));
+    assert(real_nearly_equal(c.rows[0].data[1], REAL_INT(22)));
+    assert(real_nearly_equal(c.rows[1].data[0], REAL_INT(43)));
+    assert(real_nearly_equal(c.rows[1].data[1], REAL_INT(50)));
 
 	arena_destroy(&arena);
 
@@ -509,20 +562,20 @@ bool test_matmn_mul_matmn()
 	// A*B = [[1*7+2*9+3*11, 1*8+2*10+3*12],[4*7+5*9+6*11, 4*8+5*10+6*12]]
 	//      = [[58,64],[139,154]]
 	MatMN a = matmn_new(arena, 2, 3);
-	a.rows[0].data[0] = 1.0f; a.rows[0].data[1] = 2.0f; a.rows[0].data[2] = 3.0f;
-	a.rows[1].data[0] = 4.0f; a.rows[1].data[1] = 5.0f; a.rows[1].data[2] = 6.0f;
+	a.rows[0].data[0] = REAL_INT(1); a.rows[0].data[1] = REAL_INT(2); a.rows[0].data[2] = REAL_INT(3);
+	a.rows[1].data[0] = REAL_INT(4); a.rows[1].data[1] = REAL_INT(5); a.rows[1].data[2] = REAL_INT(6);
 
 	MatMN b = matmn_new(arena, 3, 2);
-	b.rows[0].data[0] = 7.0f;  b.rows[0].data[1] = 8.0f;
-	b.rows[1].data[0] = 9.0f;  b.rows[1].data[1] = 10.0f;
-	b.rows[2].data[0] = 11.0f; b.rows[2].data[1] = 12.0f;
+	b.rows[0].data[0] = REAL_INT(7);  b.rows[0].data[1] = REAL_INT(8);
+	b.rows[1].data[0] = REAL_INT(9);  b.rows[1].data[1] = REAL_INT(10);
+	b.rows[2].data[0] = REAL_INT(11); b.rows[2].data[1] = REAL_INT(12);
 
 	MatMN c = matmn_mul_matmn(arena, &a, &b);
 	assert(c.m == 2 && c.n == 2);
-	assert(f32_nearly_equal(c.rows[0].data[0], 58.0f));
-	assert(f32_nearly_equal(c.rows[0].data[1], 64.0f));
-	assert(f32_nearly_equal(c.rows[1].data[0], 139.0f));
-	assert(f32_nearly_equal(c.rows[1].data[1], 154.0f));
+	assert(real_nearly_equal(c.rows[0].data[0], REAL_INT(58)));
+	assert(real_nearly_equal(c.rows[0].data[1], REAL_INT(64)));
+	assert(real_nearly_equal(c.rows[1].data[0], REAL_INT(139)));
+	assert(real_nearly_equal(c.rows[1].data[1], REAL_INT(154)));
 
 	arena_destroy(&arena);
 
@@ -538,15 +591,15 @@ bool test_matn_from_matmn()
 
 	// Build a 2x2 MatMN with known values and verify MatN copy is correct
 	MatMN src = matmn_new(arena, 2, 2);
-	src.rows[0].data[0] = 3.0f; src.rows[0].data[1] = 7.0f;
-	src.rows[1].data[0] = 1.0f; src.rows[1].data[1] = 5.0f;
+	src.rows[0].data[0] = REAL_INT(3); src.rows[0].data[1] = REAL_INT(7);
+	src.rows[1].data[0] = REAL_INT(1); src.rows[1].data[1] = REAL_INT(5);
 
 	MatN dst = matn_from_matmn(arena, &src);
 	assert(matn_num_dims(&dst) == 2);
-	assert(f32_nearly_equal(dst.rows[0].data[0], 3.0f));
-	assert(f32_nearly_equal(dst.rows[0].data[1], 7.0f));
-	assert(f32_nearly_equal(dst.rows[1].data[0], 1.0f));
-	assert(f32_nearly_equal(dst.rows[1].data[1], 5.0f));
+	assert(real_nearly_equal(dst.rows[0].data[0], REAL_INT(3)));
+	assert(real_nearly_equal(dst.rows[0].data[1], REAL_INT(7)));
+	assert(real_nearly_equal(dst.rows[1].data[0], REAL_INT(1)));
+	assert(real_nearly_equal(dst.rows[1].data[1], REAL_INT(5)));
 
 	arena_destroy(&arena);
 
@@ -560,26 +613,26 @@ bool test_rotating_box_sweep()
 
 	// The box starts below the sphere. Only its rotation can close the gap.
 	PhysicsBody sphere = {
-		.position = vec3_new(1.8f, 0.55f, 0.0f),
+		.position = vec3_new(REAL(1.8), REAL(0.55), REAL_ZERO),
 		.orientation = quat_identity,
-		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = 0.2f } },
+		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = REAL(0.2) } },
 	};
 	const PhysicsBody box = {
 		.orientation = quat_identity,
-		.angular_velocity = vec3_new(0.0f, 0.0f, 1.0f),
-		.inverse_mass = 1.0f,
-		.shape = { .type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(2.0f, 0.2f, 0.2f)) },
+		.angular_velocity = vec3_new(REAL_ZERO, REAL_ZERO, REAL_ONE),
+		.inverse_mass = REAL_ONE,
+		.shape = { .type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL(2.0), REAL(0.2), REAL(0.2))) },
 	};
-	const f32 dt = 0.2f;
+	const real dt = REAL(0.2);
 	PhysicsBody box_as_b = box;
 	PhysicsBody box_as_a = box;
-	PhysicsContact ab = {}, ba = {};
+	PhysicsContact ab = {0}, ba = {0};
 	bool hit_ab = physics_bodies_intersect_dt(&sphere, &box_as_b, dt, &ab);
 	bool hit_ba = physics_bodies_intersect_dt(&box_as_a, &sphere, dt, &ba);
 	assert(hit_ab && hit_ba);
-	assert(ab.time_of_impact > 0.0f && ab.time_of_impact <= dt);
-	assert(ba.time_of_impact > 0.0f && ba.time_of_impact <= dt);
-	assert(fabsf(ab.time_of_impact - ba.time_of_impact) < 0.001f);
+	assert(ab.time_of_impact.raw > 0 && real_le(ab.time_of_impact, dt));
+	assert(ba.time_of_impact.raw > 0 && real_le(ba.time_of_impact, dt));
+	assert(real_lt(real_abs(real_sub(ab.time_of_impact, ba.time_of_impact)), REAL(0.001)));
 
 	printf("PASSED\n");
 	return true;
@@ -591,39 +644,40 @@ bool test_collision_query_preserves_bodies()
 	for (i32 use_box = 0; use_box <= 1; ++use_box)
 	{
 		PhysicsBody a = {
-			.orientation = quat_identity, .inverse_mass = 1, .linear_velocity = {100, 0, 0},
-			.angular_velocity = {1, 2, 3},
-			.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = 2 } },
+			.orientation = quat_identity, .inverse_mass = REAL_ONE, .linear_velocity = { { REAL_CONST(100), { 0 }, { 0 } } },
+			.angular_velocity = { { REAL_CONST(1), REAL_CONST(2), REAL_CONST(3) } },
+			.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = REAL_INT(2) } },
 		};
 		if (use_box)
 		{
-			a.shape = (Shape){ .type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(2, 1, 0.5f)) };
+			a.shape = (Shape){ .type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(2), REAL_ONE, REAL_HALF)) };
 		}
 		PhysicsBody b = {
-			.position = {3, 0, 0}, .orientation = quat_identity, .inverse_mass = 1,
-			.linear_velocity = {1, 0, 0}, .angular_velocity = {0, 4, 0},
-			.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = 0.5f } },
+			.position = { { REAL_CONST(3), { 0 }, { 0 } } }, .orientation = quat_identity, .inverse_mass = REAL_ONE,
+			.linear_velocity = { { REAL_CONST(1), { 0 }, { 0 } } }, .angular_velocity = { { { 0 }, REAL_CONST(4), { 0 } } },
+			.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = REAL_HALF } },
 		};
 		unsigned char original_a[sizeof(a)], original_b[sizeof(b)];
 		memcpy(original_a, &a, sizeof(a));
 		memcpy(original_b, &b, sizeof(b));
-		f32 first_toi = 0.0f;
+		real first_toi = REAL_ZERO;
+		const real dt = REAL_RATIO(1, 60);
 		for (i32 repeat = 0; repeat < 3; ++repeat)
 		{
-			PhysicsContact contact = {};
-			assert(physics_bodies_intersect_dt(&a, &b, 1.0f / 60.0f, &contact));
+			PhysicsContact contact = {0};
+			assert(physics_bodies_intersect_dt(&a, &b, dt, &contact));
 			assert(contact.body_a == &a && contact.body_b == &b);
-			assert(contact.time_of_impact > 0 && contact.time_of_impact <= 1.0f / 60.0f);
+			assert(contact.time_of_impact.raw > 0 && real_le(contact.time_of_impact, dt));
 			if (repeat == 0) { first_toi = contact.time_of_impact; }
-			assert(contact.time_of_impact == first_toi);
+			assert(real_eq(contact.time_of_impact, first_toi));
 			assert(memcmp(original_a, &a, sizeof(a)) == 0 && memcmp(original_b, &b, sizeof(b)) == 0);
 
 			PhysicsBody b_at_hit = b;
 			physics_body_update(&b_at_hit, first_toi);
 			const Vec3 b_world = physics_body_local_to_world_space(&b_at_hit, contact.point_on_b_local);
-			assert(vec3_length(vec3_sub(b_world, contact.point_on_b_world)) < 1e-5f);
+			assert(real_lt(vec3_length(vec3_sub(b_world, contact.point_on_b_world)), REAL(1e-5)));
 
-			assert(!physics_bodies_intersect_dt(&a, &b, first_toi * 0.99f, &contact));
+			assert(!physics_bodies_intersect_dt(&a, &b, real_mul(first_toi, REAL(0.99)), &contact));
 			assert(memcmp(original_a, &a, sizeof(a)) == 0 && memcmp(original_b, &b, sizeof(b)) == 0);
 		}
 	}
@@ -634,10 +688,10 @@ bool test_collision_query_preserves_bodies()
 bool test_same_step_impacts()
 {
 	printf("  test_same_step_impacts... ");
-	const f32 dt = 1.0f / 60.0f;
+	const real dt = REAL_RATIO(1, 60);
 	const PhysicsBody sphere = {
-		.orientation = quat_identity, .inverse_mass = 1, .elasticity = 1,
-		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = 1 } },
+		.orientation = quat_identity, .inverse_mass = REAL_ONE, .elasticity = REAL_ONE,
+		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = REAL_ONE } },
 	};
 	// The first impact starts the middle sphere moving and cancels the predicted A-C hit.
 	for (i32 touching = 0; touching <= 1; ++touching)
@@ -648,24 +702,24 @@ bool test_same_step_impacts()
 		for (i32 i = 0; i < 3; ++i)
 		{
 			PhysicsBody body = sphere;
-			body.position.x = 3.0f * i - (i == 2 ? touching : 0);
-			body.linear_velocity.x = i == 0 ? 300.0f : 0.0f;
+			body.position.x = real_from_i32(3 * i - (i == 2 ? touching : 0));
+			body.linear_velocity.x = i == 0 ? REAL_INT(300) : REAL_ZERO;
 			balls[i] = physics_scene_add_body(&scene, &body);
 		}
 		assert(!scene.recheck_impacts);
 		physics_scene_update(&scene, dt);
-		assert(fabsf(balls[1]->linear_velocity.x - 300.0f) < 0.001f);
-		assert(fabsf(balls[2]->linear_velocity.x) < 0.001f);
+		assert(real_lt(real_abs(real_sub(balls[1]->linear_velocity.x, REAL_INT(300))), REAL(0.001)));
+		assert(real_lt(real_abs(balls[2]->linear_velocity.x), REAL(0.001)));
 
 		scene.recheck_impacts = true;
 		physics_scene_reset(&scene);
 		assert(scene.recheck_impacts);
 		physics_scene_update(&scene, dt);
-		assert(fabsf(balls[2]->linear_velocity.x - 300.0f) < 0.001f);
-		assert(fabsf(balls[0]->linear_velocity.x) < 0.001f && fabsf(balls[1]->linear_velocity.x) < 0.001f);
-		assert(fabsf(balls[0]->position.x - 1.0f) < 0.001f);
-		assert(fabsf(balls[1]->position.x - (4.0f - touching)) < 0.001f);
-		assert(fabsf(balls[2]->position.x - 9.0f) < 0.001f);
+		assert(real_lt(real_abs(real_sub(balls[2]->linear_velocity.x, REAL_INT(300))), REAL(0.001)));
+		assert(real_lt(real_abs(balls[0]->linear_velocity.x), REAL(0.001)) && real_lt(real_abs(balls[1]->linear_velocity.x), REAL(0.001)));
+		assert(real_lt(real_abs(real_sub(balls[0]->position.x, REAL_ONE)), REAL(0.001)));
+		assert(real_lt(real_abs(real_sub(balls[1]->position.x, real_from_i32(4 - touching))), REAL(0.001)));
+		assert(real_lt(real_abs(real_sub(balls[2]->position.x, REAL_INT(9))), REAL(0.001)));
 		physics_scene_destroy(&scene);
 	}
 
@@ -676,17 +730,17 @@ bool test_same_step_impacts()
 		physics_scene_init(&scene);
 		scene.recheck_impacts = true;
 		PhysicsBody stop = sphere;
-		stop.inverse_mass = 0.0f;
-		if (box_stops) { stop.shape = (Shape){ .type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(8, 1, 8)) }; }
-		stop.position.y = -3.0f;
+		stop.inverse_mass = REAL_ZERO;
+		if (box_stops) { stop.shape = (Shape){ .type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(8), REAL_ONE, REAL_INT(8))) }; }
+		stop.position.y = REAL_INT(-3);
 		physics_scene_add_body(&scene, &stop);
-		stop.position.y = 3.0f;
+		stop.position.y = REAL_INT(3);
 		physics_scene_add_body(&scene, &stop);
 		PhysicsBody* ball = physics_scene_add_body(&scene, &sphere);
-		ball->linear_velocity.y = 2610.0f + 10.0f * dt;
+		ball->linear_velocity.y = real_add(REAL_INT(2610), real_mul(REAL_INT(10), dt));
 		physics_scene_update(&scene, dt);
-		assert(fabsf(ball->position.y + 0.5f) < (box_stops ? 0.01f : 0.001f));
-		assert(fabsf(ball->linear_velocity.y - 2610.0f) < 0.01f);
+		assert(real_lt(real_abs(real_add(ball->position.y, REAL_HALF)), box_stops ? REAL(0.05) : REAL(0.001)));
+		assert(real_lt(real_abs(real_sub(ball->linear_velocity.y, REAL_INT(2610))), box_stops ? REAL(1.0) : REAL(0.01)));
 		physics_scene_destroy(&scene);
 	}
 	printf("PASSED\n");
@@ -698,40 +752,40 @@ bool test_broad_phase_sweep()
 	printf("  test_broad_phase_sweep... ");
 	PhysicsScene scene;
 	physics_scene_init(&scene);
-	assert(physics_scene_broad_phase(&scene, 0.4f) == NULL);
+	assert(physics_scene_broad_phase(&scene, REAL(0.4)) == NULL);
 
 	PhysicsBody bar = {
-		.orientation = quat_identity, .inverse_mass = 1.0f, .angular_velocity = {0, 0, 2.5f},
-		.shape = { .type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(5, 0.1f, 0.1f)) },
+		.orientation = quat_identity, .inverse_mass = REAL_ONE, .angular_velocity = { { { 0 }, { 0 }, REAL_CONST(2.5) } },
+		.shape = { .type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(5), REAL(0.1), REAL(0.1))) },
 	};
 	PhysicsBody target = {
-		.orientation = quat_identity, .position = {3.7f, 3, 0},
-		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = 0.35f } },
+		.orientation = quat_identity, .position = { { REAL_CONST(3.7), REAL_CONST(3), { 0 } } },
+		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = REAL(0.35) } },
 	};
 	physics_scene_add_body(&scene, &target);
-	assert(physics_scene_broad_phase(&scene, 0.4f) == NULL);
+	assert(physics_scene_broad_phase(&scene, REAL(0.4)) == NULL);
 	physics_scene_add_body(&scene, &bar);
 	physics_scene_add_body(&scene, &target); // Tied bounds, both targets have infinite mass.
-	target.position.z = 20;
+	target.position.z = REAL_INT(20);
 	physics_scene_add_body(&scene, &target); // Shares the X interval only.
 
-	sbuffer(CollisionPair) pairs = physics_scene_broad_phase(&scene, 0.4f);
+	sbuffer(CollisionPair) pairs = physics_scene_broad_phase(&scene, REAL(0.4));
 	assert(sb_count(pairs) == 2);
 	assert(pairs[0].idx_a == 0 && pairs[0].idx_b == 1);
 	assert(pairs[1].idx_a == 1 && pairs[1].idx_b == 2);
 	sb_free(pairs);
 
 	physics_scene_remove_body(&scene, scene.bodies[1]);
-	pairs = physics_scene_broad_phase(&scene, 0.4f);
+	pairs = physics_scene_broad_phase(&scene, REAL(0.4));
 	assert(sb_count(pairs) == 0);
 	sb_free(pairs);
 
 	// The moving sphere reaches the two targets exactly at the end of the step.
-	target.position = vec3_new(11.4f, 3, 0);
-	target.linear_velocity = vec3_new(-7, 0, 0);
-	target.inverse_mass = 1;
+	target.position = vec3_new(REAL(11.4), REAL_INT(3), REAL_ZERO);
+	target.linear_velocity = vec3_new(REAL_INT(-7), REAL_ZERO, REAL_ZERO);
+	target.inverse_mass = REAL_ONE;
 	physics_scene_add_body(&scene, &target);
-	pairs = physics_scene_broad_phase(&scene, 1.0f);
+	pairs = physics_scene_broad_phase(&scene, REAL_ONE);
 	assert(sb_count(pairs) == 2);
 	assert(pairs[0].idx_a == 0 && pairs[0].idx_b == 3);
 	assert(pairs[1].idx_a == 1 && pairs[1].idx_b == 3);
@@ -748,29 +802,29 @@ bool test_distance_joint_drift()
 	physics_scene_init(&scene);
 	PhysicsBody sphere = {
 		.orientation = quat_identity,
-		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = 0.5f } },
+		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = REAL_HALF } },
 	};
 	PhysicsConstraint joint = physics_constraint_distance_init(&scene);
 	joint.body_a = physics_scene_add_body(&scene, &sphere);
-	joint.anchor_a = vec3_new(0.0f, -3.0f, 0.0f);
-	sphere.position.y = -3.05f;
-	sphere.inverse_mass = 1.0f;
+	joint.anchor_a = vec3_new(REAL_ZERO, REAL_INT(-3), REAL_ZERO);
+	sphere.position.y = REAL(-3.05);
+	sphere.inverse_mass = REAL_ONE;
 	joint.body_b = physics_scene_add_body(&scene, &sphere);
 	physics_scene_add_constraint(&scene, &joint);
 
-	const f32 dt = 1.0f / 60.0f;
+	const real dt = REAL_RATIO(1, 60);
 	// Gravity loads the joint, but a gap inside the slop should stay at rest.
 	physics_scene_update(&scene, dt);
-	assert(f32_nearly_equal(joint.body_b->position.y, sphere.position.y));
+	assert(real_nearly_equal(joint.body_b->position.y, sphere.position.y));
 
-	joint.body_b->position.y -= 1.0f;
+	joint.body_b->position.y = real_sub(joint.body_b->position.y, REAL_ONE);
 	for (i32 step = 0; step < 240; ++step)
 	{
 		physics_scene_update(&scene, dt);
 	}
-	const f32 gap = joint.anchor_a.y - joint.body_b->position.y;
-	assert(fabsf(gap - 0.1f) < 0.001f);
-	assert(fabsf(joint.body_b->linear_velocity.y) < 0.001f);
+	const real gap = real_sub(joint.anchor_a.y, joint.body_b->position.y);
+	assert(real_lt(real_abs(real_sub(gap, REAL(0.1))), REAL(0.001)));
+	assert(real_lt(real_abs(joint.body_b->linear_velocity.y), REAL(0.001)));
 
 	physics_scene_destroy(&scene);
 	printf("PASSED\n");
@@ -783,50 +837,50 @@ bool test_orientation_lock()
 	PhysicsScene scene;
 	physics_scene_init(&scene);
 	const PhysicsBody sphere = {
-		.shape = {.type = SHAPE_TYPE_SPHERE, .sphere = {.radius = 1.0f}},
-		.orientation = quat_new(vec3_new(1, 2, 0), 0.8f),
-		.inverse_mass = 1.0f,
+		.shape = {.type = SHAPE_TYPE_SPHERE, .sphere = {.radius = REAL_ONE}},
+		.orientation = quat_new(vec3_new(REAL_ONE, REAL_INT(2), REAL_ZERO), REAL(0.8)),
+		.inverse_mass = REAL_ONE,
 	};
 	PhysicsBody* a = physics_scene_add_body(&scene, &sphere);
 	PhysicsBody other = sphere;
-	other.position.x = 10.0f;
-	other.linear_velocity.x = 2.0f;
-	other.orientation = quat_new(vec3_new(0, 1, 2), -1.3f);
-	other.inverse_mass = 0.5f;
+	other.position.x = REAL_INT(10);
+	other.linear_velocity.x = REAL_INT(2);
+	other.orientation = quat_new(vec3_new(REAL_ZERO, REAL_ONE, REAL_INT(2)), REAL(-1.3));
+	other.inverse_mass = REAL_HALF;
 	PhysicsBody* b = physics_scene_add_body(&scene, &other);
 	PhysicsConstraint joint = physics_constraint_orientation_init(a, b);
 	physics_scene_add_constraint(&scene, &joint);
 	const Quat rest = joint.orientation.initial_relative;
-	const f32 dt = 1.0f / 60.0f;
-	const Vec3 spin = vec3_new(3, -6, 1.5f);
+	const real dt = REAL_RATIO(1, 60);
+	const Vec3 spin = vec3_new(REAL_INT(3), REAL_INT(-6), REAL(1.5));
 	for (i32 run = 0; run < 2; ++run)
 	{
 		a->angular_velocity = spin;
-		if (run == 1) { b->orientation = quat_scale(b->orientation, -1); }
+		if (run == 1) { b->orientation = quat_scale(b->orientation, REAL_NEG_ONE); }
 		for (i32 step = 0; step < 120; ++step)
 		{
 			physics_scene_update(&scene, dt);
 			const Quat relative = quat_mul(quat_inverse(a->orientation), b->orientation);
-			assert(fabsf(quat_dot(relative, rest)) > 0.999999f);
+			assert(real_gt(real_abs(quat_dot(relative, rest)), REAL(0.999999)));
 			// B has twice A's inertia. Both should receive the momentum-weighted spin.
-			assert(vec3_length(vec3_sub(b->angular_velocity, vec3_scale(spin, 1.0f / 3.0f))) < 0.0001f);
-			assert(vec3_length(vec3_sub(a->angular_velocity, b->angular_velocity)) < 0.0001f);
+			assert(real_lt(vec3_length(vec3_sub(b->angular_velocity, vec3_scale(spin, REAL_RATIO(1, 3)))), REAL(0.0001)));
+			assert(real_lt(vec3_length(vec3_sub(a->angular_velocity, b->angular_velocity)), REAL(0.0001)));
 		}
-		assert(fabsf(b->position.x - a->position.x - 14.0f) < 0.001f);
+		assert(real_lt(real_abs(real_sub(real_sub(b->position.x, a->position.x), REAL_INT(14))), REAL(0.001)));
 		physics_scene_reset(&scene);
 	}
 
 	// Restore even a half-turn error against a fixed body at alternating timesteps.
-	a->inverse_mass = 0;
-	b->shape = (Shape){.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(1, 2, 3))};
-	b->orientation = quat_mul(quat_new(vec3_new(1, -2, 3), 3.14159265f), other.orientation);
+	a->inverse_mass = REAL_ZERO;
+	b->shape = (Shape){.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_ONE, REAL_INT(2), REAL_INT(3)))};
+	b->orientation = quat_mul(quat_new(vec3_new(REAL_ONE, REAL_INT(-2), REAL_INT(3)), PI), other.orientation);
 	for (i32 step = 0; step < 180; ++step)
 	{
-		physics_scene_update(&scene, step % 2 ? 1.5f * dt : 0.5f * dt);
+		physics_scene_update(&scene, step % 2 ? real_mul(REAL(1.5), dt) : real_half(dt));
 	}
 	assert(quat_nearly_equal(a->orientation, sphere.orientation));
-	assert(fabsf(quat_dot(b->orientation, other.orientation)) > 0.999999f);
-	assert(vec3_length(b->angular_velocity) < 0.0001f);
+	assert(real_gt(real_abs(quat_dot(b->orientation, other.orientation)), REAL(0.999999)));
+	assert(real_lt(vec3_length(b->angular_velocity), REAL(0.0001)));
 	physics_scene_remove_body(&scene, a);
 	assert(sb_count(scene.constraints) == 0);
 	physics_scene_update(&scene, dt);
@@ -838,7 +892,7 @@ bool test_orientation_lock()
 bool test_hinges()
 {
 	printf("  test_hinges... ");
-	const Vec3 axis = vec3_normalize(vec3_new(1, 2, -1));
+	const Vec3 axis = vec3_normalize(vec3_new(REAL_ONE, REAL_INT(2), REAL_NEG_ONE));
 	Vec3 marker, tangent;
 	vec3_get_ortho(axis, &marker, &tangent);
 	// Put the centers on the hinge axis so gravity introduces no relative torque.
@@ -847,17 +901,17 @@ bool test_hinges()
 		PhysicsScene scene;
 		physics_scene_init(&scene);
 		const PhysicsBody sphere = {
-			.shape = {.type = SHAPE_TYPE_SPHERE, .sphere = {.radius = 0.5f}},
-			.orientation = quat_new(vec3_new(2, 1, 0), 0.8f), .inverse_mass = 1.0f,
+			.shape = {.type = SHAPE_TYPE_SPHERE, .sphere = {.radius = REAL_HALF}},
+			.orientation = quat_new(vec3_new(REAL_INT(2), REAL_ONE, REAL_ZERO), REAL(0.8)), .inverse_mass = REAL_ONE,
 		};
 		PhysicsBody* a = physics_scene_add_body(&scene, &sphere);
 		PhysicsBody other = sphere;
-		other.position = vec3_scale(axis, 2.0f);
-		other.orientation = quat_new(vec3_new(-1, 2, 0), -1.3f);
-		other.angular_velocity = vec3_scale(axis, 6.0f);
+		other.position = vec3_scale(axis, REAL_INT(2));
+		other.orientation = quat_new(vec3_new(REAL_NEG_ONE, REAL_INT(2), REAL_ZERO), REAL(-1.3));
+		other.angular_velocity = vec3_scale(axis, REAL_INT(6));
 		PhysicsBody* b = physics_scene_add_body(&scene, &other);
-		const Vec3 pivot = vec3_scale(axis, 1.0f);
-		const f32 lower = -0.35f, upper = 0.85f;
+		const Vec3 pivot = vec3_scale(axis, REAL_ONE);
+		const real lower = REAL(-0.35), upper = REAL(0.85);
 		PhysicsConstraint joint = limited ? physics_constraint_limited_hinge_init(a, b, pivot, axis, lower, upper)
 			: physics_constraint_hinge_init(a, b, pivot, axis);
 		physics_scene_add_constraint(&scene, &joint);
@@ -867,43 +921,43 @@ bool test_hinges()
 
 		for (i32 run = 0; run < 2; ++run)
 		{
-			if (run == 1) { b->orientation = quat_scale(b->orientation, -1); }
-			f32 last_angle = 0, travel = 0;
+			if (run == 1) { b->orientation = quat_scale(b->orientation, REAL_NEG_ONE); }
+			real last_angle = REAL_ZERO, travel = REAL_ZERO;
 			for (i32 step = 0; step < 180; ++step)
 			{
 				if (limited && (step == 60 || step == 120))
 				{
 					// Drive back into the range from each stop, leaving both bodies free to react.
-					b->angular_velocity = vec3_add(a->angular_velocity, vec3_scale(axis, step == 60 ? -6 : 6));
+					b->angular_velocity = vec3_add(a->angular_velocity, vec3_scale(axis, step == 60 ? REAL_INT(-6) : REAL_INT(6)));
 				}
-				const f32 dt = step % 2 ? 1.0f / 40.0f : 1.0f / 120.0f;
+				const real dt = step % 2 ? REAL_RATIO(1, 40) : REAL_RATIO(1, 120);
 				physics_scene_update(&scene, dt);
 				const Vec3 n = quat_rotate_vec3(a->orientation, joint.axis_a);
 				const Vec3 u = quat_rotate_vec3(a->orientation, marker_a);
 				const Vec3 v = quat_rotate_vec3(b->orientation, marker_b);
-				const f32 angle = atan2f(vec3_dot(n, vec3_cross(u, v)), vec3_dot(u, v));
-				travel += remainderf(angle - last_angle, 2.0f * PI);
+				const real angle = real_atan2(vec3_dot(n, vec3_cross(u, v)), vec3_dot(u, v));
+				travel = real_add(travel, real_remainder(real_sub(angle, last_angle), REAL_TWO_PI));
 				last_angle = angle;
-				assert(vec3_dot(n, quat_rotate_vec3(b->orientation, axis_b)) > 0.99999f);
-				assert(vec3_length(vec3_sub(physics_body_local_to_world_space(a, joint.anchor_a),
-					physics_body_local_to_world_space(b, joint.anchor_b))) < 0.002f);
+				assert(real_gt(vec3_dot(n, quat_rotate_vec3(b->orientation, axis_b)), REAL(0.99999)));
+				assert(real_lt(vec3_length(vec3_sub(physics_body_local_to_world_space(a, joint.anchor_a),
+					physics_body_local_to_world_space(b, joint.anchor_b))), REAL(0.002)));
 				if (limited)
 				{
-					assert(angle >= lower - 0.001f && angle <= upper + 0.001f);
-					if (step == 59 || step == 179) { assert(fabsf(angle - upper) < 0.001f); }
-					if (step == 119) { assert(fabsf(angle - lower) < 0.001f); }
+					assert(real_ge(angle, real_sub(lower, REAL(0.001))) && real_le(angle, real_add(upper, REAL(0.001))));
+					if (step == 59 || step == 179) { assert(real_lt(real_abs(real_sub(angle, upper)), REAL(0.001))); }
+					if (step == 119) { assert(real_lt(real_abs(real_sub(angle, lower)), REAL(0.001))); }
 				}
 			}
-			if (!limited) { assert(fabsf(travel - 18.0f) < 0.005f); }
+			if (!limited) { assert(real_lt(real_abs(real_sub(travel, REAL_INT(18))), REAL(0.005))); }
 			physics_scene_reset(&scene);
 		}
 		// Disturb both the pivot and the alignment, including an almost inverted hinge axis.
 		b->position = vec3_add(b->position, marker);
-		b->orientation = quat_mul(quat_new(marker, PI - 0.001f), b->orientation);
-		a->inverse_mass = 0.0f;
-		for (i32 step = 0; step < 180; ++step) { physics_scene_update(&scene, 1.0f / 60.0f); }
-		assert(vec3_dot(axis, quat_rotate_vec3(b->orientation, axis_b)) > 0.9999f);
-		assert(vec3_length(vec3_sub(pivot, physics_body_local_to_world_space(b, joint.anchor_b))) < 0.01f);
+		b->orientation = quat_mul(quat_new(marker, real_sub(PI, REAL(0.001))), b->orientation);
+		a->inverse_mass = REAL_ZERO;
+		for (i32 step = 0; step < 180; ++step) { physics_scene_update(&scene, REAL_RATIO(1, 60)); }
+		assert(real_gt(vec3_dot(axis, quat_rotate_vec3(b->orientation, axis_b)), REAL(0.9999)));
+		assert(real_lt(vec3_length(vec3_sub(pivot, physics_body_local_to_world_space(b, joint.anchor_b))), REAL(0.01)));
 		assert(quat_nearly_equal(a->orientation, sphere.orientation));
 		physics_scene_remove_body(&scene, a);
 		assert(sb_count(scene.constraints) == 0);
@@ -918,56 +972,56 @@ bool test_hinge_motor()
 	printf("  test_hinge_motor... ");
 	PhysicsScene scene;
 	physics_scene_init(&scene);
-	const Vec3 axis = vec3_normalize(vec3_new(1, 2, -1));
+	const Vec3 axis = vec3_normalize(vec3_new(REAL_ONE, REAL_INT(2), REAL_NEG_ONE));
 	PhysicsBody sphere = {
-		.shape = {.type = SHAPE_TYPE_SPHERE, .sphere = {.radius = 0.5f}},
-		.orientation = quat_new(vec3_new(1, 0, 0), 0.8f), .inverse_mass = 1.0f,
+		.shape = {.type = SHAPE_TYPE_SPHERE, .sphere = {.radius = REAL_HALF}},
+		.orientation = quat_new(vec3_new(REAL_ONE, REAL_ZERO, REAL_ZERO), REAL(0.8)), .inverse_mass = REAL_ONE,
 	};
 	PhysicsBody* a = physics_scene_add_body(&scene, &sphere);
-	sphere.position = vec3_scale(axis, 3);
-	sphere.orientation = quat_new(vec3_new(0, 1, 0), -0.6f);
-	sphere.inverse_mass = 0.5f;
+	sphere.position = vec3_scale(axis, REAL_INT(3));
+	sphere.orientation = quat_new(vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO), REAL(-0.6));
+	sphere.inverse_mass = REAL_HALF;
 	PhysicsBody* b = physics_scene_add_body(&scene, &sphere);
-	const Vec3 pivot = vec3_scale(axis, 1.5f);
-	PhysicsConstraint motor = physics_constraint_motor_init(a, b, pivot, axis, 3.0f);
+	const Vec3 pivot = vec3_scale(axis, REAL(1.5));
+	PhysicsConstraint motor = physics_constraint_motor_init(a, b, pivot, axis, REAL_INT(3));
 	physics_scene_add_constraint(&scene, &motor);
 	PhysicsConstraintHinge* drive = &scene.constraints[0].hinge;
 	for (i32 run = 0; run < 2; ++run)
 	{
-		assert(optional_is_set(drive->motor_speed) && optional_get(drive->motor_speed) == 3.0f);
+		assert(optional_is_set(drive->motor_speed) && real_eq(optional_get(drive->motor_speed), REAL_INT(3)));
 		for (i32 i = 0; i < 120; ++i)
 		{
-			if (i == 40) { optional_set(drive->motor_speed, -2.0f); }
-			if (i == 80) { optional_set(drive->motor_speed, 0.0f); }
-			const f32 dt = i % 2 ? 1.0f / 40.0f : 1.0f / 120.0f;
+			if (i == 40) { optional_set(drive->motor_speed, REAL_INT(-2)); }
+			if (i == 80) { optional_set(drive->motor_speed, REAL_ZERO); }
+			const real dt = i % 2 ? REAL_RATIO(1, 40) : REAL_RATIO(1, 120);
 			// Load both shafts with equal and opposite torque, including while braking.
 			physics_body_apply_impulse_angular(a, vec3_scale(axis, dt));
-			physics_body_apply_impulse_angular(b, vec3_scale(axis, -dt));
+			physics_body_apply_impulse_angular(b, vec3_scale(axis, real_neg(dt)));
 			physics_scene_update(&scene, dt);
-			const f32 speed = optional_get(drive->motor_speed);
-			assert(vec3_length(vec3_sub(vec3_sub(b->angular_velocity, a->angular_velocity), vec3_scale(axis, speed))) < 0.001f);
+			const real speed = optional_get(drive->motor_speed);
+			assert(real_lt(vec3_length(vec3_sub(vec3_sub(b->angular_velocity, a->angular_velocity), vec3_scale(axis, speed))), REAL(0.001)));
 			// B has twice A's inertia. The drive must conserve their combined angular momentum.
-			assert(vec3_length(vec3_add(a->angular_velocity, vec3_scale(b->angular_velocity, 2))) < 0.001f);
-			assert(vec3_length(vec3_sub(physics_body_local_to_world_space(a, motor.anchor_a),
-				physics_body_local_to_world_space(b, motor.anchor_b))) < 0.001f);
+			assert(real_lt(vec3_length(vec3_add(a->angular_velocity, vec3_scale(b->angular_velocity, REAL_INT(2)))), REAL(0.001)));
+			assert(real_lt(vec3_length(vec3_sub(physics_body_local_to_world_space(a, motor.anchor_a),
+				physics_body_local_to_world_space(b, motor.anchor_b))), REAL(0.001)));
 		}
 		physics_scene_reset(&scene);
 	}
 	// A driven hinge holds at its stop and releases as soon as the command reverses.
 	drive->limited = true;
-	drive->min_angle = -0.3f;
-	drive->max_angle = 0.5f;
+	drive->min_angle = REAL(-0.3);
+	drive->max_angle = REAL(0.5);
 	for (i32 i = 0; i < 100; ++i)
 	{
-		if (i == 50) { optional_set(drive->motor_speed, -3.0f); }
-		physics_scene_update(&scene, 1.0f / 60.0f);
-		assert(drive->angle >= -0.301f && drive->angle <= 0.501f);
+		if (i == 50) { optional_set(drive->motor_speed, REAL_INT(-3)); }
+		physics_scene_update(&scene, REAL_RATIO(1, 60));
+		assert(real_ge(drive->angle, REAL(-0.301)) && real_le(drive->angle, REAL(0.501)));
 		if (i == 49 || i == 99)
 		{
-			assert(fabsf(drive->angle - (i == 49 ? 0.5f : -0.3f)) < 0.001f);
-			assert(vec3_length(vec3_sub(b->angular_velocity, a->angular_velocity)) < 0.001f);
+			assert(real_lt(real_abs(real_sub(drive->angle, i == 49 ? REAL(0.5) : REAL(-0.3))), REAL(0.001)));
+			assert(real_lt(vec3_length(vec3_sub(b->angular_velocity, a->angular_velocity)), REAL(0.001)));
 		}
-		if (i == 50) { assert(vec3_dot(vec3_sub(b->angular_velocity, a->angular_velocity), axis) < -2.99f); }
+		if (i == 50) { assert(real_lt(vec3_dot(vec3_sub(b->angular_velocity, a->angular_velocity), axis), REAL(-2.99))); }
 	}
 	physics_scene_destroy(&scene);
 	printf("PASSED\n");
@@ -977,22 +1031,22 @@ bool test_hinge_motor()
 bool test_constant_velocity_joints()
 {
 	printf("  test_constant_velocity_joints... ");
-	const Vec3 x = vec3_new(1, 0, 0), y = vec3_new(0, 1, 0), z = vec3_new(0, 0, 1);
-	const Vec3 pivot = vec3_new(4, 0, 0);
-	const Vec2 limits = vec2_new(0.4f, 0.8f);
+	const Vec3 x = vec3_new(REAL_ONE, REAL_ZERO, REAL_ZERO), y = vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO), z = vec3_new(REAL_ZERO, REAL_ZERO, REAL_ONE);
+	const Vec3 pivot = vec3_new(REAL_INT(4), REAL_ZERO, REAL_ZERO);
+	const Vec2 limits = vec2_new(REAL(0.4), REAL(0.8));
 	for (i32 limited = 0; limited <= 1; ++limited)
 	{
 		PhysicsScene scene;
 		physics_scene_init(&scene);
 		const PhysicsBody mount = {
-			.shape = {.type = SHAPE_TYPE_SPHERE, .sphere = {.radius = 0.5f}},
-			.orientation = quat_new(z, 0.9f),
+			.shape = {.type = SHAPE_TYPE_SPHERE, .sphere = {.radius = REAL_HALF}},
+			.orientation = quat_new(z, REAL(0.9)),
 		};
 		PhysicsBody* a = physics_scene_add_body(&scene, &mount);
 		PhysicsBody arm = mount;
-		arm.inverse_mass = 1;
+		arm.inverse_mass = REAL_ONE;
 		arm.position = pivot;
-		arm.orientation = quat_new(vec3_new(1, 2, -3), 1.2f);
+		arm.orientation = quat_new(vec3_new(REAL_ONE, REAL_INT(2), REAL_INT(-3)), REAL(1.2));
 		PhysicsBody* b = physics_scene_add_body(&scene, &arm);
 		PhysicsConstraint joint = limited ? physics_constraint_limited_cv_init(a, b, pivot, x, y, limits)
 			: physics_constraint_cv_init(a, b, pivot, x);
@@ -1001,47 +1055,48 @@ bool test_constant_velocity_joints()
 		{
 			// Drive around all four corners, releasing one stop while the other stays loaded.
 			const Vec3 free_axis = run == 0 ? y : z;
-			if (run == 1) { b->orientation = quat_scale(b->orientation, -1); }
-			f32 elapsed = 0;
+			if (run == 1) { b->orientation = quat_scale(b->orientation, REAL_NEG_ONE); }
+			real elapsed = REAL_ZERO;
 			for (i32 i = 0; i < 180; ++i)
 			{
-				const f32 dt = (i % 2) ? 1.0f / 40.0f : 1.0f / 120.0f;
-				const f32 sign_u = (i < 45 || i >= 135) ? 1.0f : -1.0f;
-				const f32 sign_v = i < 90 ? 1.0f : -1.0f;
-				if (limited) { b->angular_velocity = vec3_new(1.0f, sign_u * 4.0f, sign_v * 4.0f); }
-				else if (i == 0) { b->angular_velocity = vec3_add(vec3_scale(free_axis, 3.0f), x); }
+				const real dt = (i % 2) ? REAL_RATIO(1, 40) : REAL_RATIO(1, 120);
+				const real sign_u = (i < 45 || i >= 135) ? REAL_ONE : REAL_NEG_ONE;
+				const real sign_v = i < 90 ? REAL_ONE : REAL_NEG_ONE;
+				if (limited) { b->angular_velocity = vec3_new(REAL_ONE, real_mul(sign_u, REAL_INT(4)), real_mul(sign_v, REAL_INT(4))); }
+				else if (i == 0) { b->angular_velocity = vec3_add(vec3_scale(free_axis, REAL_INT(3)), x); }
 				physics_scene_update(&scene, dt);
-				elapsed += dt;
+				elapsed = real_add(elapsed, dt);
 				Quat delta = quat_mul(b->orientation, quat_inverse(arm.orientation));
-				if (delta.w < 0) { delta = quat_scale(delta, -1); }
-				assert(fabsf(delta.x) < 0.002f);
-				assert(vec3_length(vec3_sub(pivot, b->position)) < 0.001f);
+				if (delta.w.raw < 0) { delta = quat_scale(delta, REAL_NEG_ONE); }
+				assert(real_lt(real_abs(delta.x), REAL(0.002)));
+				assert(real_lt(vec3_length(vec3_sub(pivot, b->position)), REAL(0.001)));
 				if (limited)
 				{
-					const f32 u = 2.0f * asinf(delta.y), v = 2.0f * asinf(delta.z);
-					assert(fabsf(u) < limits.x + 0.003f && fabsf(v) < limits.y + 0.003f);
+					const real u = real_double(real_asin(delta.y)), v = real_double(real_asin(delta.z));
+					assert(real_lt(real_abs(u), real_add(limits.x, REAL(0.003))) && real_lt(real_abs(v), real_add(limits.y, REAL(0.003))));
 					if (i % 45 == 44)
 					{
-						assert(fabsf(u - sign_u * limits.x) < 0.003f && fabsf(v - sign_v * limits.y) < 0.003f);
+						assert(real_lt(real_abs(real_sub(u, real_mul(sign_u, limits.x))), REAL(0.003)) &&
+						       real_lt(real_abs(real_sub(v, real_mul(sign_v, limits.y))), REAL(0.003)));
 					}
 				}
-				else { assert(fabsf(quat_dot(delta, quat_new(free_axis, 3.0f * elapsed))) > 0.99999f); }
+				else { assert(real_gt(real_abs(quat_dot(delta, quat_new(free_axis, real_mul(REAL_INT(3), elapsed)))), REAL(0.99999))); }
 			}
 			physics_scene_reset(&scene);
 		}
 		// An existing twist error must also recover with no external drive.
-		b->orientation = quat_mul(quat_new(x, PI - 0.002f), arm.orientation);
-		for (i32 step = 0; step < 120; ++step) { physics_scene_update(&scene, 1.0f / 60.0f); }
+		b->orientation = quat_mul(quat_new(x, real_sub(PI, REAL(0.002))), arm.orientation);
+		for (i32 step = 0; step < 120; ++step) { physics_scene_update(&scene, REAL_RATIO(1, 60)); }
 		const Quat recovered = quat_mul(b->orientation, quat_inverse(arm.orientation));
-		assert(fabsf(recovered.x) < 0.001f && vec3_length(b->angular_velocity) < 0.002f);
+		assert(real_lt(real_abs(recovered.x), REAL(0.001)) && real_lt(vec3_length(b->angular_velocity), REAL(0.002)));
 		physics_scene_reset(&scene);
 
 		// Two moving bodies share a twist impulse, with initially different local frames.
-		a->inverse_mass = 1;
-		b->angular_velocity = vec3_scale(x, 4);
-		physics_scene_update(&scene, 1.0f / 60.0f);
-		assert(vec3_length(vec3_sub(a->angular_velocity, vec3_scale(x, 2))) < 0.001f);
-		assert(vec3_length(vec3_sub(b->angular_velocity, a->angular_velocity)) < 0.001f);
+		a->inverse_mass = REAL_ONE;
+		b->angular_velocity = vec3_scale(x, REAL_INT(4));
+		physics_scene_update(&scene, REAL_RATIO(1, 60));
+		assert(real_lt(vec3_length(vec3_sub(a->angular_velocity, vec3_scale(x, REAL_INT(2)))), REAL(0.001)));
+		assert(real_lt(vec3_length(vec3_sub(b->angular_velocity, a->angular_velocity)), REAL(0.001)));
 		physics_scene_remove_body(&scene, a);
 		assert(sb_count(scene.constraints) == 0);
 		physics_scene_destroy(&scene);
@@ -1051,52 +1106,52 @@ bool test_constant_velocity_joints()
 }
 
 // Both fixtures have their support surface at y = 0 and touch at center height 0.5.
-static PhysicsBody* test_contact_scene(PhysicsScene* scene, ShapeType shape, f32 height)
+static PhysicsBody* test_contact_scene(PhysicsScene* scene, ShapeType shape, real height)
 {
 	physics_scene_init(scene);
 	PhysicsBody support = {
 		.orientation = quat_identity,
-		.friction = 1.0f,
-		.elasticity = 1.0f,
+		.friction = REAL_ONE,
+		.elasticity = REAL_ONE,
 	};
 	PhysicsBody body = support;
 	if (shape == SHAPE_TYPE_SPHERE)
 	{
-		body.shape = support.shape = (Shape){ .type = shape, .sphere = { .radius = 0.5f } };
-		support.position.y = -0.5f;
+		body.shape = support.shape = (Shape){ .type = shape, .sphere = { .radius = REAL_HALF } };
+		support.position.y = REAL(-0.5);
 	}
 	else
 	{
-		body.shape = (Shape){ .type = shape, .box = box_shape_create(vec3_new(0.5f, 0.5f, 0.5f)) };
-		support.shape = (Shape){ .type = shape, .box = box_shape_create(vec3_new(20, 1, 20)) };
-		support.position.y = -1.0f;
+		body.shape = (Shape){ .type = shape, .box = box_shape_create(vec3_new(REAL_HALF, REAL_HALF, REAL_HALF)) };
+		support.shape = (Shape){ .type = shape, .box = box_shape_create(vec3_new(REAL_INT(20), REAL_ONE, REAL_INT(20))) };
+		support.position.y = REAL_NEG_ONE;
 	}
 	physics_scene_add_body(scene, &support);
 	body.position.y = height;
-	body.inverse_mass = 1.0f;
+	body.inverse_mass = REAL_ONE;
 	return physics_scene_add_body(scene, &body);
 }
 
 bool test_resting_contacts()
 {
 	printf("  test_resting_contacts... ");
-	const f32 dt = 1.0f / 60.0f;
+	const real dt = REAL_RATIO(1, 60);
 	const ShapeType shapes[] = { SHAPE_TYPE_BOX, SHAPE_TYPE_SPHERE };
 	for (i32 i = 0; i < ARRAY_COUNT(shapes); ++i)
 	{
 		PhysicsScene scene;
-		PhysicsBody* body = test_contact_scene(&scene, shapes[i], 0.46f);
+		PhysicsBody* body = test_contact_scene(&scene, shapes[i], REAL(0.46));
 		PhysicsBody* support = scene.bodies[0];
 		for (i32 reversed = 0; reversed < 2; ++reversed)
 		{
-			PhysicsContact contact = {};
+			PhysicsContact contact = {0};
 			assert(physics_bodies_intersect_dt(reversed ? body : support, reversed ? support : body, dt, &contact));
-			assert(contact.time_of_impact == 0.0f);
-			assert(fabsf(contact.separation_distance + 0.04f) < 0.0001f);
-			assert(fabsf(contact.normal.y - (reversed ? 1.0f : -1.0f)) < 0.0001f);
+			assert(contact.time_of_impact.raw == 0);
+			assert(real_lt(real_abs(real_add(contact.separation_distance, REAL(0.04))), REAL(0.0001)));
+			assert(real_lt(real_abs(real_sub(contact.normal.y, reversed ? REAL_ONE : REAL_NEG_ONE)), REAL(0.0001)));
 			PhysicsConstraintPenetration joint = physics_penetration_pre_solve(&contact, dt);
 			physics_penetration_solve(&joint);
-			assert(fabsf(body->linear_velocity.y - 0.3f) < 0.0001f);
+			assert(real_lt(real_abs(real_sub(body->linear_velocity.y, REAL(0.3))), REAL(0.0001)));
 			body->linear_velocity = vec3_zero;
 			body->angular_velocity = vec3_zero;
 		}
@@ -1105,8 +1160,8 @@ bool test_resting_contacts()
 			physics_scene_update(&scene, dt);
 			if (step >= 120)
 			{
-				assert(fabsf(physics_body_get_bounds(body).min.y + 0.02f) < 0.001f);
-				assert(fabsf(body->linear_velocity.y) < 0.001f);
+				assert(real_lt(real_abs(real_add(physics_body_get_bounds(body).min.y, REAL(0.02))), REAL(0.001)));
+				assert(real_lt(real_abs(body->linear_velocity.y), REAL(0.001)));
 			}
 		}
 		physics_scene_destroy(&scene);
@@ -1119,26 +1174,31 @@ bool test_manifold_points()
 {
 	printf("  test_manifold_points... ");
 	PhysicsScene scene;
-	PhysicsBody* box = test_contact_scene(&scene, SHAPE_TYPE_BOX, 0.5f);
+	PhysicsBody* box = test_contact_scene(&scene, SHAPE_TYPE_BOX, REAL_HALF);
 	PhysicsContact contact = {
-		.body_a = scene.bodies[0], .body_b = box, .normal = vec3_new(0, -1, 0),
-		.point_on_a_local = vec3_new(0, 1, 0), .point_on_b_local = vec3_new(0, -0.5f, 0),
+		.body_a = scene.bodies[0], .body_b = box, .normal = vec3_new(REAL_ZERO, REAL_NEG_ONE, REAL_ZERO),
+		.point_on_a_local = vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO), .point_on_b_local = vec3_new(REAL_ZERO, REAL(-0.5), REAL_ZERO),
 	};
 	physics_scene_cache_contact(&scene, &contact);
 	PhysicsContactManifold* manifold = &scene.manifolds[0];
-	manifold->points[0].constraint.accumulated_impulse.x = 7.0f;
+	manifold->points[0].constraint.accumulated_impulse.x = REAL_INT(7);
 	PhysicsContact reversed = {
 		.body_a = box, .body_b = scene.bodies[0], .normal = vec3_negate(contact.normal),
 		.point_on_a_local = contact.point_on_b_local, .point_on_b_local = contact.point_on_a_local,
 	};
-	reversed.point_on_a_local.x += 0.01f;
-	reversed.point_on_b_local.x += 0.01f;
+	reversed.point_on_a_local.x = real_add(reversed.point_on_a_local.x, REAL(0.01));
+	reversed.point_on_b_local.x = real_add(reversed.point_on_b_local.x, REAL(0.01));
 	physics_scene_cache_contact(&scene, &reversed);
 	assert(sb_count(scene.manifolds) == 1 && manifold->count == 1);
-	assert(manifold->points[0].constraint.accumulated_impulse.x == 7.0f);
+	assert(real_eq(manifold->points[0].constraint.accumulated_impulse.x, REAL_INT(7)));
 
 	// Adding four corners should evict the center and discard its cached impulse.
-	const Vec3 corners[] = {{-.5f, 0, -.5f}, {-.5f, 0, .5f}, {.5f, 0, -.5f}, {.5f, 0, .5f}};
+	const Vec3 corners[] = {
+		{ { REAL_CONST(-0.5), { 0 }, REAL_CONST(-0.5) } },
+		{ { REAL_CONST(-0.5), { 0 }, REAL_CONST( 0.5) } },
+		{ { REAL_CONST( 0.5), { 0 }, REAL_CONST(-0.5) } },
+		{ { REAL_CONST( 0.5), { 0 }, REAL_CONST( 0.5) } },
+	};
 	for (i32 i = 0; i < ARRAY_COUNT(corners); ++i)
 	{
 		reversed.point_on_a_local = vec3_add(contact.point_on_b_local, corners[i]);
@@ -1150,14 +1210,14 @@ bool test_manifold_points()
 	for (i32 i = 0; i < manifold->count; ++i)
 	{
 		const PhysicsManifoldPoint* point = &manifold->points[i];
-		assert(fabsf(point->local_a.x) == .5f && fabsf(point->local_a.z) == .5f);
-		assert(point->local_a.y == 1.0f && point->local_b.y == -.5f);
-		assert(point->local_normal_a.y == 1.0f && point->constraint.accumulated_impulse.x == 0.0f);
+		assert(real_eq(real_abs(point->local_a.x), REAL_HALF) && real_eq(real_abs(point->local_a.z), REAL_HALF));
+		assert(real_eq(point->local_a.y, REAL_ONE) && real_eq(point->local_b.y, REAL(-0.5)));
+		assert(real_eq(point->local_normal_a.y, REAL_ONE) && point->constraint.accumulated_impulse.x.raw == 0);
 	}
 
 	// Slide beyond the retention distance while the two faces still touch.
-	box->position.x += 0.03f;
-	contact.point_on_a_local.x += 0.03f;
+	box->position.x = real_add(box->position.x, REAL(0.03));
+	contact.point_on_a_local.x = real_add(contact.point_on_a_local.x, REAL(0.03));
 	physics_scene_cache_contact(&scene, &contact);
 	assert(manifold->count == 1 && vec3_nearly_equal(manifold->points[0].local_a, contact.point_on_a_local));
 	physics_scene_destroy(&scene);
@@ -1169,22 +1229,22 @@ bool test_manifold_warm_start()
 {
 	printf("  test_manifold_warm_start... ");
 	PhysicsScene scene;
-	PhysicsBody* box = test_contact_scene(&scene, SHAPE_TYPE_BOX, 0.5f);
-	box->friction = 0.5f;
+	PhysicsBody* box = test_contact_scene(&scene, SHAPE_TYPE_BOX, REAL_HALF);
+	box->friction = REAL_HALF;
 	PhysicsContact contact = {
-		.body_a = scene.bodies[0], .body_b = box, .normal = vec3_new(0, -1, 0),
-		.point_on_a_local = vec3_new(0, 1, 0), .point_on_b_local = vec3_new(0, -.5f, 0),
+		.body_a = scene.bodies[0], .body_b = box, .normal = vec3_new(REAL_ZERO, REAL_NEG_ONE, REAL_ZERO),
+		.point_on_a_local = vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO), .point_on_b_local = vec3_new(REAL_ZERO, REAL(-0.5), REAL_ZERO),
 	};
 	physics_scene_cache_contact(&scene, &contact);
 	PhysicsConstraintPenetration* joint = &scene.manifolds[0].points[0].constraint;
 	// The previous basis maps its impulse to (3, 2, 4) in world space.
-	joint->basis.columns[0] = vec3_new(1, 0, 0);
-	joint->basis.columns[1] = vec3_new(0, 1, 0);
-	joint->basis.columns[2] = vec3_new(0, 0, 1);
-	joint->accumulated_impulse = vec3_new(3, 2, 4);
-	physics_manifold_pre_solve(&scene.manifolds[0], 1.0f / 30.0f, 2.0f);
+	joint->basis.columns[0] = vec3_new(REAL_ONE, REAL_ZERO, REAL_ZERO);
+	joint->basis.columns[1] = vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO);
+	joint->basis.columns[2] = vec3_new(REAL_ZERO, REAL_ZERO, REAL_ONE);
+	joint->accumulated_impulse = vec3_new(REAL_INT(3), REAL_INT(2), REAL_INT(4));
+	physics_manifold_pre_solve(&scene.manifolds[0], REAL_RATIO(1, 30), REAL_INT(2));
 	// With twice the dt, normal support becomes 4 and combined friction is capped at 2.
-	const Vec3 expected = vec3_new(1.2f, 4.0f, 1.6f);
+	const Vec3 expected = vec3_new(REAL(1.2), REAL_INT(4), REAL(1.6));
 	assert(vec3_nearly_equal(mat3_mul_vec3(joint->basis, joint->accumulated_impulse), expected));
 	assert(vec3_nearly_equal(box->linear_velocity, expected));
 	assert(vec3_nearly_equal(scene.bodies[0]->linear_velocity, vec3_zero));
@@ -1197,32 +1257,32 @@ bool test_manifold_lifetime()
 {
 	printf("  test_manifold_lifetime... ");
 	PhysicsScene scene;
-	PhysicsBody* box = test_contact_scene(&scene, SHAPE_TYPE_BOX, 0.49f);
+	PhysicsBody* box = test_contact_scene(&scene, SHAPE_TYPE_BOX, REAL(0.49));
 	PhysicsBody neighbor = *box;
-	neighbor.position.x = 3.0f;
+	neighbor.position.x = REAL_INT(3);
 	physics_scene_add_body(&scene, &neighbor);
 	Vec3 first_position = vec3_zero;
-	const f32 dt = 1.0f / 60.0f;
+	const real dt = REAL_RATIO(1, 60);
 	for (i32 run = 0; run < 2; ++run)
 	{
-		for (i32 i = 0; i < 30; ++i) { physics_scene_update(&scene, i % 2 ? 1.5f * dt : 0.5f * dt); }
+		for (i32 i = 0; i < 30; ++i) { physics_scene_update(&scene, i % 2 ? real_mul(REAL(1.5), dt) : real_half(dt)); }
 		assert(sb_count(scene.manifolds) == 2);
-		assert(scene.manifolds[0].points[0].constraint.accumulated_impulse.x > 0.0f);
+		assert(scene.manifolds[0].points[0].constraint.accumulated_impulse.x.raw > 0);
 		if (run == 0)
 		{
 			first_position = box->position;
 			physics_scene_reset(&scene);
-			assert(sb_count(scene.manifolds) == 0 && scene.previous_dt == 0.0f);
+			assert(sb_count(scene.manifolds) == 0 && scene.previous_dt.raw == 0);
 		}
 		else { assert(vec3_nearly_equal(box->position, first_position)); }
 	}
 	physics_scene_remove_body(&scene, scene.bodies[2]);
 	assert(sb_count(scene.manifolds) == 1);
-	box->linear_velocity.y = 3.0f;
+	box->linear_velocity.y = REAL_INT(3);
 	for (i32 i = 1; i <= 2; ++i)
 	{
 		physics_scene_update(&scene, dt);
-		assert(fabsf(box->linear_velocity.y - (3.0f - i * 10.0f * dt)) < 0.0001f);
+		assert(real_lt(real_abs(real_sub(box->linear_velocity.y, real_sub(REAL_INT(3), real_mul_i32(real_mul(REAL_INT(10), dt), i)))), REAL(0.0001)));
 	}
 	assert(sb_count(scene.manifolds) == 0);
 	physics_scene_destroy(&scene);
@@ -1234,19 +1294,19 @@ bool test_joint_supported_by_contact()
 {
 	printf("  test_joint_supported_by_contact... ");
 	PhysicsScene scene;
-	PhysicsBody* base = test_contact_scene(&scene, SHAPE_TYPE_BOX, 0.49f);
+	PhysicsBody* base = test_contact_scene(&scene, SHAPE_TYPE_BOX, REAL(0.49));
 	PhysicsBody load = *base;
-	load.position.y = 2.5f;
+	load.position.y = REAL(2.5);
 	PhysicsConstraint joint = physics_constraint_distance_init(&scene);
 	joint.body_a = base;
-	joint.anchor_a = vec3_new(0, 2, 0);
+	joint.anchor_a = vec3_new(REAL_ZERO, REAL_INT(2), REAL_ZERO);
 	joint.body_b = physics_scene_add_body(&scene, &load);
 	physics_scene_add_constraint(&scene, &joint);
 
 	// Contact support must reach the load through the joint within this same step.
-	physics_scene_update(&scene, 1.0f / 60.0f);
-	assert(fabsf(base->linear_velocity.y) < 0.001f);
-	assert(fabsf(joint.body_b->linear_velocity.y) < 0.02f);
+	physics_scene_update(&scene, REAL_RATIO(1, 60));
+	assert(real_lt(real_abs(base->linear_velocity.y), REAL(0.001)));
+	assert(real_lt(real_abs(joint.body_b->linear_velocity.y), REAL(0.02)));
 	physics_scene_destroy(&scene);
 	printf("PASSED\n");
 	return true;
@@ -1255,26 +1315,27 @@ bool test_joint_supported_by_contact()
 bool test_contact_friction()
 {
 	printf("  test_contact_friction... ");
-	const f32 dt = 1.0f / 60.0f;
-	const f32 coefficients[] = { 0.0f, 0.8f };
+	const real dt = REAL_RATIO(1, 60);
+	const real coefficients[] = { REAL_ZERO, REAL(0.8) };
 	for (i32 i = 0; i < ARRAY_COUNT(coefficients); ++i)
 	{
 		PhysicsScene scene;
-		PhysicsBody* box = test_contact_scene(&scene, SHAPE_TYPE_BOX, 0.5f);
+		PhysicsBody* box = test_contact_scene(&scene, SHAPE_TYPE_BOX, REAL_HALF);
 		box->friction = coefficients[i];
-		box->elasticity = 0.0f;
-		box->linear_velocity = vec3_new(1.2f, 0.0f, 1.6f);
+		box->elasticity = REAL_ZERO;
+		box->linear_velocity = vec3_new(REAL(1.2), REAL_ZERO, REAL(1.6));
 		physics_scene_update(&scene, dt);
 		// Sliding diagonally exercises the combined bound on both tangent impulses.
-		f32 speed = hypotf(box->linear_velocity.x, box->linear_velocity.z);
-		assert(fabsf(speed - (2.0f - box->friction * 10.0f * dt)) < 0.001f);
+		real speed = real_hypot(box->linear_velocity.x, box->linear_velocity.z);
+		real expected_speed = real_sub(REAL_INT(2), real_mul(box->friction, real_mul(REAL_INT(10), dt)));
+		assert(real_lt(real_abs(real_sub(speed, expected_speed)), REAL(0.001)));
 		for (i32 step = 1; step < 60; ++step)
 		{
 			physics_scene_update(&scene, dt);
 		}
-		speed = hypotf(box->linear_velocity.x, box->linear_velocity.z);
-		if (box->friction > 0.0f) { assert(speed < 0.3f); }
-		else { assert(fabsf(speed - 2.0f) < 0.01f); }
+		speed = real_hypot(box->linear_velocity.x, box->linear_velocity.z);
+		if (box->friction.raw > 0) { assert(real_lt(speed, REAL(0.3))); }
+		else { assert(real_lt(real_abs(real_sub(speed, REAL_INT(2))), REAL(0.01))); }
 		physics_scene_destroy(&scene);
 	}
 	printf("PASSED\n");
@@ -1284,21 +1345,21 @@ bool test_contact_friction()
 bool test_contact_lift_off_and_bounce()
 {
 	printf("  test_contact_lift_off_and_bounce... ");
-	const f32 dt = 1.0f / 60.0f;
+	const real dt = REAL_RATIO(1, 60);
 	PhysicsScene scene;
-	PhysicsBody* box = test_contact_scene(&scene, SHAPE_TYPE_BOX, 0.49f);
-	box->linear_velocity = vec3_new(1.0f, 2.0f, 0.0f);
+	PhysicsBody* box = test_contact_scene(&scene, SHAPE_TYPE_BOX, REAL(0.49));
+	box->linear_velocity = vec3_new(REAL_ONE, REAL_INT(2), REAL_ZERO);
 	physics_scene_update(&scene, dt);
-	assert(fabsf(box->linear_velocity.y - (2.0f - 10.0f * dt)) < 0.0001f);
-	assert(fabsf(box->linear_velocity.x - 1.0f) < 0.0001f);
-	assert(box->position.y > 0.5f);
+	assert(real_lt(real_abs(real_sub(box->linear_velocity.y, real_sub(REAL_INT(2), real_mul(REAL_INT(10), dt)))), REAL(0.0001)));
+	assert(real_lt(real_abs(real_sub(box->linear_velocity.x, REAL_ONE)), REAL(0.0001)));
+	assert(real_gt(box->position.y, REAL_HALF));
 
-	box->position = vec3_new(0.0f, 0.6f, 0.0f);
-	box->linear_velocity = vec3_new(0.0f, -12.0f, 0.0f);
-	box->elasticity = 0.8f;
+	box->position = vec3_new(REAL_ZERO, REAL(0.6), REAL_ZERO);
+	box->linear_velocity = vec3_new(REAL_ZERO, REAL_INT(-12), REAL_ZERO);
+	box->elasticity = REAL(0.8);
 	physics_scene_update(&scene, dt);
-	assert(fabsf(box->linear_velocity.y - 0.8f * (12.0f + 10.0f * dt)) < 0.001f);
-	assert(box->position.y > 0.5f);
+	assert(real_lt(real_abs(real_sub(box->linear_velocity.y, real_mul(REAL(0.8), real_add(REAL_INT(12), real_mul(REAL_INT(10), dt))))), REAL(0.001)));
+	assert(real_gt(box->position.y, REAL_HALF));
 	physics_scene_destroy(&scene);
 	printf("PASSED\n");
 	return true;
@@ -1311,35 +1372,35 @@ bool test_kinematic_collider()
 	physics_scene_init(&scene);
 	const Shape box = {
 		.type = SHAPE_TYPE_BOX,
-		.box = box_shape_create(vec3_new(1, 1, 1)),
+		.box = box_shape_create(vec3_one),
 	};
 	PhysicsBody* player = physics_scene_add_body(&scene, &(PhysicsBody) {
-		.shape = box, .orientation = quat_identity, .inverse_mass = 0.0f,
-		.position = vec3_new(-4, 0, 0), .linear_velocity = vec3_new(500, 0, 0),
+		.shape = box, .orientation = quat_identity, .inverse_mass = REAL_ZERO,
+		.position = vec3_new(REAL_INT(-4), REAL_ZERO, REAL_ZERO), .linear_velocity = vec3_new(REAL_INT(500), REAL_ZERO, REAL_ZERO),
 	});
 	PhysicsBody* crate = physics_scene_add_body(&scene, &(PhysicsBody) {
-		.shape = box, .orientation = quat_identity, .inverse_mass = 1.0f,
+		.shape = box, .orientation = quat_identity, .inverse_mass = REAL_ONE,
 	});
 	// At sprint speed the player would cross the entire crate in one frame.
-	const f32 dt = 1.0f / 60.0f;
+	const real dt = REAL_RATIO(1, 60);
 	physics_scene_update(&scene, dt);
-	assert(fabsf(player->position.x - (-4.0f + 500.0f * dt)) < 0.0001f);
-	assert(player->position.y == 0 && player->linear_velocity.x == 500);
+	assert(real_lt(real_abs(real_sub(player->position.x, real_add(REAL_INT(-4), real_mul(REAL_INT(500), dt)))), REAL(0.0001)));
+	assert(player->position.y.raw == 0 && real_eq(player->linear_velocity.x, REAL_INT(500)));
 	assert(vec3_nearly_equal(player->angular_velocity, vec3_zero));
-	assert(crate->position.x > player->position.x && crate->linear_velocity.x > 0);
+	assert(real_gt(crate->position.x, player->position.x) && crate->linear_velocity.x.raw > 0);
 
 	// Stop input and send the crate back into the stationary player.
 	const Vec3 stopped = player->position;
 	player->linear_velocity = vec3_zero;
-	crate->position = vec3_add(stopped, vec3_new(2, 0, 0));
+	crate->position = vec3_add(stopped, vec3_new(REAL_INT(2), REAL_ZERO, REAL_ZERO));
 	crate->orientation = quat_identity;
 	crate->angular_velocity = vec3_zero;
-	crate->linear_velocity = vec3_new(-10, 0, 0);
+	crate->linear_velocity = vec3_new(REAL_INT(-10), REAL_ZERO, REAL_ZERO);
 	physics_scene_update(&scene, dt);
 	assert(vec3_nearly_equal(player->position, stopped));
 	assert(vec3_nearly_equal(player->linear_velocity, vec3_zero));
 	assert(vec3_nearly_equal(player->angular_velocity, vec3_zero));
-	assert(crate->linear_velocity.x > -0.01f);
+	assert(real_gt(crate->linear_velocity.x, REAL(-0.01)));
 	physics_scene_destroy(&scene);
 	printf("PASSED\n");
 	return true;
@@ -1350,45 +1411,45 @@ bool test_moving_platform()
 	printf("  test_moving_platform... ");
 	PhysicsScene scene;
 	physics_scene_init(&scene);
-	const Vec3 start = vec3_new(40, 9, -7);
+	const Vec3 start = vec3_new(REAL_INT(40), REAL_INT(9), REAL_INT(-7));
 	PhysicsBody* platform = physics_scene_add_body(&scene, &(PhysicsBody){
 		.position = start, .orientation = quat_identity,
-		.shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(14, 2, 10))},
-		.friction = 1, .mover = {.travel = vec3_new(32, 0, 0), .period = 10},
+		.shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(14), REAL_INT(2), REAL_INT(10)))},
+		.friction = REAL_ONE, .mover = {.travel = vec3_new(REAL_INT(32), REAL_ZERO, REAL_ZERO), .period = REAL_INT(10)},
 	});
 	PhysicsBody* box = physics_scene_add_body(&scene, &(PhysicsBody){
-		.position = vec3_add(start, vec3_new(0, 5, 0)), .orientation = quat_identity,
-		.shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(4, 3, 4))},
-		.inverse_mass = 1, .friction = 0.95f,
+		.position = vec3_add(start, vec3_new(REAL_ZERO, REAL_INT(5), REAL_ZERO)), .orientation = quat_identity,
+		.shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(4), REAL_INT(3), REAL_INT(4)))},
+		.inverse_mass = REAL_ONE, .friction = REAL(0.95),
 	});
 	Vec3 replay[2];
 	for (i32 run = 0; run < 4; ++run)
 	{
-		f64 time = 0;
+		real time = REAL_ZERO;
 		// Reset a quarter of the way into the third trip, while the platform is moving.
 		for (i32 i = 0; i < 1350; ++i)
 		{
-			const f32 dt = run % 2 ? (i % 2 ? 1.0f / 40 : 1.0f / 120) : 1.0f / 60;
+			const real dt = run % 2 ? (i % 2 ? REAL_RATIO(1, 40) : REAL_RATIO(1, 120)) : REAL_RATIO(1, 60);
 			physics_scene_update(&scene, dt);
-			time += dt;
-			const f32 expected = start.x + 16.0f * (1.0 - cos(2.0 * PI * time / 10.0));
-			assert(fabsf(platform->position.x - expected) < 0.001f);
-			assert(platform->position.y == start.y && platform->position.z == start.z);
+			time = real_fmod(real_add(time, dt), REAL_INT(10));
+			const real expected = real_add(start.x, real_mul(REAL_INT(16), real_sub(REAL_ONE, real_cos(real_div_i32(real_mul(REAL_TWO_PI, time), 10)))));
+			assert(real_lt(real_abs(real_sub(platform->position.x, expected)), REAL(0.001)));
+			assert(real_eq(platform->position.y, start.y) && real_eq(platform->position.z, start.z));
 			const Vec3 offset = vec3_sub(box->position, platform->position);
-			assert(hypotf(offset.x, offset.z) < 0.5f && fabsf(offset.y - 5.0f) < 0.1f);
+			assert(real_lt(real_hypot(offset.x, offset.z), REAL_HALF) && real_lt(real_abs(real_sub(offset.y, REAL_INT(5))), REAL(0.1)));
 		}
 		if (run < 2) { replay[run] = box->position; }
 		else { assert(vec3_nearly_equal(box->position, replay[run % 2])); }
 		physics_scene_reset(&scene);
-		assert(platform->mover.elapsed == 0 && vec3_nearly_equal(platform->position, start));
+		assert(platform->mover.elapsed.raw == 0 && vec3_nearly_equal(platform->position, start));
 		assert(vec3_nearly_equal(platform->linear_velocity, vec3_zero));
 	}
 	// At zero friction the platform moves underneath the resting box.
-	box->friction = 0.0f;
-	for (i32 i = 0; i < 60; ++i) { physics_scene_update(&scene, 1.0f / 60); }
-	assert(platform->position.x > start.x + 3 && fabsf(box->position.x - start.x) < 0.01f);
+	box->friction = REAL_ZERO;
+	for (i32 i = 0; i < 60; ++i) { physics_scene_update(&scene, REAL_RATIO(1, 60)); }
+	assert(real_gt(platform->position.x, real_add(start.x, REAL_INT(3))) && real_lt(real_abs(real_sub(box->position.x, start.x)), REAL(0.01)));
 	physics_scene_remove_body(&scene, platform);
-	physics_scene_update(&scene, 1.0f / 60);
+	physics_scene_update(&scene, REAL_RATIO(1, 60));
 	physics_scene_destroy(&scene);
 	printf("PASSED\n");
 	return true;
@@ -1400,33 +1461,33 @@ bool test_physics_scene_reset()
 	PhysicsScene scene;
 	physics_scene_init(&scene);
 	const PhysicsBody initial = {
-		.position = vec3_new(0, 3, 0),
-		.orientation = quat_new(vec3_new(0, 1, 0), 0.5f),
-		.linear_velocity = vec3_new(1, 0, 0),
-		.angular_velocity = vec3_new(0, 2, 0),
-		.inverse_mass = 1.0f,
-		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = 0.5f } },
+		.position = vec3_new(REAL_ZERO, REAL_INT(3), REAL_ZERO),
+		.orientation = quat_new(vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO), REAL_HALF),
+		.linear_velocity = vec3_new(REAL_ONE, REAL_ZERO, REAL_ZERO),
+		.angular_velocity = vec3_new(REAL_ZERO, REAL_INT(2), REAL_ZERO),
+		.inverse_mass = REAL_ONE,
+		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = REAL_HALF } },
 	};
 	PhysicsBody* body = physics_scene_add_body(&scene, &initial);
 	PhysicsBody base = initial;
 	base.position = vec3_zero;
-	base.inverse_mass = 0.0f;
+	base.inverse_mass = REAL_ZERO;
 	base.angular_velocity = vec3_zero;
 	PhysicsBody* support = physics_scene_add_body(&scene, &base);
 	PhysicsConstraint joint = physics_constraint_distance_init(&scene);
 	joint.body_a = support;
 	joint.body_b = body;
-	joint.anchor_a = vec3_new(0, 2, 0);
+	joint.anchor_a = vec3_new(REAL_ZERO, REAL_INT(2), REAL_ZERO);
 	physics_scene_add_constraint(&scene, &joint);
 
 	Vec3 first_run_position = vec3_zero;
 	for (i32 run = 0; run < 2; ++run)
 	{
-		for (i32 step = 0; step < 12; ++step) { physics_scene_update(&scene, 1.0f / 60.0f); }
+		for (i32 step = 0; step < 12; ++step) { physics_scene_update(&scene, REAL_RATIO(1, 60)); }
 		if (run == 0) { first_run_position = body->position; }
 		else { assert(vec3_nearly_equal(first_run_position, body->position)); }
 		assert(!vec3_nearly_equal(body->position, initial.position));
-		assert(scene.constraints[0].distance.cached_lambda.data[0] != 0.0f);
+		assert(scene.constraints[0].distance.cached_lambda.data[0].raw != 0);
 
 		physics_scene_reset(&scene);
 		assert(vec3_nearly_equal(body->position, initial.position));
@@ -1434,8 +1495,8 @@ bool test_physics_scene_reset()
 		assert(vec3_nearly_equal(body->linear_velocity, initial.linear_velocity));
 		assert(vec3_nearly_equal(body->angular_velocity, initial.angular_velocity));
 		assert(vec3_nearly_equal(support->position, base.position));
-		assert(scene.constraints[0].distance.cached_lambda.data[0] == 0.0f);
-		assert(scene.constraints[0].distance.baumgarte_bias == 0.0f);
+		assert(scene.constraints[0].distance.cached_lambda.data[0].raw == 0);
+		assert(scene.constraints[0].distance.baumgarte_bias.raw == 0);
 	}
 	physics_scene_destroy(&scene);
 	printf("PASSED\n");
@@ -1449,13 +1510,13 @@ bool test_physics_scene_remove_body()
 	physics_scene_init(&scene);
 	PhysicsBody sphere = {
 		.orientation = quat_identity,
-		.inverse_mass = 1.0f,
-		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = 0.5f } },
+		.inverse_mass = REAL_ONE,
+		.shape = { .type = SHAPE_TYPE_SPHERE, .sphere = { .radius = REAL_HALF } },
 	};
 	PhysicsBody* links[3];
 	for (i32 i = 0; i < ARRAY_COUNT(links); ++i)
 	{
-		sphere.position.y = 2.0f * i;
+		sphere.position.y = real_from_i32(2 * i);
 		links[i] = physics_scene_add_body(&scene, &sphere);
 	}
 	for (i32 i = 0; i < ARRAY_COUNT(links); ++i)
@@ -1468,9 +1529,9 @@ bool test_physics_scene_remove_body()
 	physics_scene_remove_body(&scene, links[1]);
 	assert(sb_count(scene.bodies) == 2 && sb_count(scene.constraints) == 1);
 	assert(scene.constraints[0].body_a == links[2] && scene.constraints[0].body_b == links[0]);
-	physics_scene_update(&scene, 1.0f / 60.0f);
+	physics_scene_update(&scene, REAL_RATIO(1, 60));
 	physics_scene_reset(&scene);
-	assert(links[0]->position.y == 0.0f && links[2]->position.y == 4.0f);
+	assert(links[0]->position.y.raw == 0 && real_eq(links[2]->position.y, REAL_INT(4)));
 	physics_scene_destroy(&scene);
 	printf("PASSED\n");
 	return true;
@@ -1483,35 +1544,35 @@ bool test_lcp_op_begin_end()
 	Arena* arena = arena_create(&default_arena_desc);
 
 	VecN a = vecn_new(arena, 3);
-	a.data[0] = 1.0f; a.data[1] = 2.0f; a.data[2] = 3.0f;
+	a.data[0] = REAL_INT(1); a.data[1] = REAL_INT(2); a.data[2] = REAL_INT(3);
 
-	VecN b = vecn_scale(arena, &a, 2.0f);
-	assert(f32_nearly_equal(b.data[0], 2.0f));
-	assert(f32_nearly_equal(b.data[1], 4.0f));
-	assert(f32_nearly_equal(b.data[2], 6.0f));
+	VecN b = vecn_scale(arena, &a, REAL_INT(2));
+	assert(real_nearly_equal(b.data[0], REAL_INT(2)));
+	assert(real_nearly_equal(b.data[1], REAL_INT(4)));
+	assert(real_nearly_equal(b.data[2], REAL_INT(6)));
 
 	VecN c = vecn_copy(arena, &a);
-	assert(f32_nearly_equal(c.data[0], 1.0f));
+	assert(real_nearly_equal(c.data[0], REAL_INT(1)));
 
 	VecN d = vecn_add(arena, &a, &b);
-	assert(f32_nearly_equal(d.data[0], 3.0f));
-	assert(f32_nearly_equal(d.data[1], 6.0f));
-	assert(f32_nearly_equal(d.data[2], 9.0f));
+	assert(real_nearly_equal(d.data[0], REAL_INT(3)));
+	assert(real_nearly_equal(d.data[1], REAL_INT(6)));
+	assert(real_nearly_equal(d.data[2], REAL_INT(9)));
 
 	MatMN m1 = matmn_new(arena, 2, 3);
-	m1.rows[0].data[0] = 1.0f; m1.rows[0].data[1] = 0.0f; m1.rows[0].data[2] = 0.0f;
-	m1.rows[1].data[0] = 0.0f; m1.rows[1].data[1] = 1.0f; m1.rows[1].data[2] = 0.0f;
+	m1.rows[0].data[0] = REAL_ONE;  m1.rows[0].data[1] = REAL_ZERO; m1.rows[0].data[2] = REAL_ZERO;
+	m1.rows[1].data[0] = REAL_ZERO; m1.rows[1].data[1] = REAL_ONE;  m1.rows[1].data[2] = REAL_ZERO;
 
 	MatMN m2 = matmn_new(arena, 3, 2);
-	m2.rows[0].data[0] = 1.0f; m2.rows[0].data[1] = 2.0f;
-	m2.rows[1].data[0] = 3.0f; m2.rows[1].data[1] = 4.0f;
-	m2.rows[2].data[0] = 5.0f; m2.rows[2].data[1] = 6.0f;
+	m2.rows[0].data[0] = REAL_INT(1); m2.rows[0].data[1] = REAL_INT(2);
+	m2.rows[1].data[0] = REAL_INT(3); m2.rows[1].data[1] = REAL_INT(4);
+	m2.rows[2].data[0] = REAL_INT(5); m2.rows[2].data[1] = REAL_INT(6);
 
 	MatMN m3 = matmn_mul_matmn(arena, &m1, &m2);
-	assert(f32_nearly_equal(m3.rows[0].data[0], 1.0f));
-	assert(f32_nearly_equal(m3.rows[0].data[1], 2.0f));
-	assert(f32_nearly_equal(m3.rows[1].data[0], 3.0f));
-	assert(f32_nearly_equal(m3.rows[1].data[1], 4.0f));
+	assert(real_nearly_equal(m3.rows[0].data[0], REAL_INT(1)));
+	assert(real_nearly_equal(m3.rows[0].data[1], REAL_INT(2)));
+	assert(real_nearly_equal(m3.rows[1].data[0], REAL_INT(3)));
+	assert(real_nearly_equal(m3.rows[1].data[1], REAL_INT(4)));
 
 	arena_destroy(&arena);
 
@@ -1553,13 +1614,13 @@ static f64 ttf_slug_ray_area(const TTFFont* font, u32 codepoint, bool swap_axes)
 	{
 		for (i32 s = 0; s < num_samples; ++s)
 		{
-			const Vec2 origin = vec2_new(along_min + s * units_per_pixel, row + row_offset);
+			const GpuVec2 origin = gpu_vec2_new(along_min + s * units_per_pixel, row + row_offset);
 			for (u32 i = 0; i < o->curve_count; ++i)
 			{
 				const TTFCurve* c = &font->curves[o->curve_offset + i];
-				const Vec2 p1 = swap_axes ? vec2_new(c->p1.y, c->p1.x) : c->p1;
-				const Vec2 p2 = swap_axes ? vec2_new(c->p2.y, c->p2.x) : c->p2;
-				const Vec2 p3 = swap_axes ? vec2_new(c->p3.y, c->p3.x) : c->p3;
+				const GpuVec2 p1 = swap_axes ? gpu_vec2_new(c->p1.y, c->p1.x) : c->p1;
+				const GpuVec2 p2 = swap_axes ? gpu_vec2_new(c->p2.y, c->p2.x) : c->p2;
+				const GpuVec2 p3 = swap_axes ? gpu_vec2_new(c->p3.y, c->p3.x) : c->p3;
 				area += ttf_slug_ray_coverage(p1, p2, p3, origin, 1.0f / units_per_pixel);
 			}
 		}
@@ -1622,9 +1683,9 @@ static f32 ttf_slug_coverage_all_curves(const TTFFont* font, u32 codepoint, f32 
 	for (u32 i = 0; i < outline->curve_count; ++i)
 	{
 		const TTFCurve* c = &font->curves[outline->curve_offset + i];
-		x_coverage += ttf_slug_ray_coverage(c->p1, c->p2, c->p3, vec2_new(x, y), pixels_per_unit);
+		x_coverage += ttf_slug_ray_coverage(c->p1, c->p2, c->p3, gpu_vec2_new(x, y), pixels_per_unit);
 		y_coverage += ttf_slug_ray_coverage(
-			vec2_new(c->p1.y, c->p1.x), vec2_new(c->p2.y, c->p2.x), vec2_new(c->p3.y, c->p3.x), vec2_new(y, x),
+			gpu_vec2_new(c->p1.y, c->p1.x), gpu_vec2_new(c->p2.y, c->p2.x), gpu_vec2_new(c->p3.y, c->p3.x), gpu_vec2_new(y, x),
 			pixels_per_unit);
 	}
 	return (ttf_saturate(fabsf(x_coverage)) + ttf_saturate(fabsf(y_coverage))) * 0.5f;
@@ -1684,5 +1745,64 @@ bool test_ttf_slug_bands()
 	ttf_free(&font);
 
 	printf("PASSED (%u samples, worst difference %g)\n", num_samples, worst_difference);
+	return true;
+}
+
+bool test_large_floor_collision()
+{
+	printf("  test_large_floor_collision... ");
+
+	PhysicsScene scene = {0};
+	physics_scene_init(&scene);
+
+	physics_scene_add_body(&scene, &(PhysicsBody){
+		.position = vec3_new(REAL_ZERO, REAL_INT(-50), REAL_ZERO),
+		.orientation = quat_identity,
+		.shape = {
+			.type = SHAPE_TYPE_BOX,
+			.box = box_shape_create(vec3_new(REAL_INT(1000), REAL_INT(50), REAL_INT(1000))),
+		},
+		.inverse_mass = REAL_ZERO,
+		.elasticity = REAL_ZERO,
+		.friction = REAL_HALF,
+	});
+
+	PhysicsBody* box = physics_scene_add_body(&scene, &(PhysicsBody){
+		.position = vec3_new(REAL_ZERO, REAL_INT(20), REAL_ZERO),
+		.orientation = quat_identity,
+		.shape = {
+			.type = SHAPE_TYPE_BOX,
+			.box = box_shape_create(vec3_new(REAL_INT(5), REAL_INT(5), REAL_INT(5))),
+		},
+		.inverse_mass = REAL_ONE,
+		.elasticity = REAL_ZERO,
+		.friction = REAL_HALF,
+	});
+
+	PhysicsBody* sphere = physics_scene_add_body(&scene, &(PhysicsBody){
+		.position = vec3_new(REAL_INT(20), REAL_INT(20), REAL_ZERO),
+		.orientation = quat_identity,
+		.shape = {
+			.type = SHAPE_TYPE_SPHERE,
+			.sphere = { .radius = REAL_INT(5) },
+		},
+		.inverse_mass = REAL_ONE,
+		.elasticity = REAL_ZERO,
+		.friction = REAL_HALF,
+	});
+
+	const real dt = REAL_RATIO(1, 60);
+	for (i32 step = 0; step < 300; ++step)
+	{
+		physics_scene_update(&scene, dt);
+	}
+
+	assert(real_lt(real_abs(real_sub(box->position.y, REAL_INT(5))), REAL(0.05)));
+	assert(real_lt(real_abs(box->linear_velocity.y), REAL(0.1)));
+	assert(real_lt(real_abs(real_sub(sphere->position.y, REAL_INT(5))), REAL(0.05)));
+	assert(real_lt(real_abs(sphere->linear_velocity.y), REAL(0.1)));
+
+	physics_scene_destroy(&scene);
+	printf("PASSED\n");
 	return true;
 }

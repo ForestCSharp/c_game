@@ -108,6 +108,10 @@ Optional tools:
 
 Run commands from the repository root.
 
+Run `./build.sh -fixed_precision` to use Q32.32 fixed-point math. The
+default is 32-bit floating-point math. You can combine the flag with a backend
+option, for example `./build.sh -mb metal -fixed_precision`.
+
 ### Default macOS Vulkan/MoltenVK Path
 
 ```sh

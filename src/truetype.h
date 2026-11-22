@@ -11,7 +11,7 @@
 #include "memory/allocator.h"
 #include "memory/arena.h"
 #include "stretchy_buffer.h"
-#include "math/vec.h"
+#include "math/float_vec.h"
 
 // Byte-Order Helpers
 static u8 be_u8(const u8* p)
@@ -80,9 +80,9 @@ typedef struct TTFPointFloat {
 
 // Quadratic Bezier in font units. Straight segments have p2 at the midpoint of p1 and p3.
 typedef struct TTFCurve {
-    Vec2 p1;
-    Vec2 p2;
-    Vec2 p3;
+    GpuVec2 p1;
+    GpuVec2 p2;
+    GpuVec2 p3;
 } TTFCurve;
 
 typedef struct TTFGlyphOutline {
@@ -624,7 +624,7 @@ static f32 ttf_saturate(f32 value)
 }
 
 // Slug (Lengyel 2017): fractional winding number change from a ray cast along +x from origin.
-f32 ttf_slug_ray_coverage(Vec2 p1, Vec2 p2, Vec2 p3, Vec2 origin, f32 pixels_per_unit)
+f32 ttf_slug_ray_coverage(GpuVec2 p1, GpuVec2 p2, GpuVec2 p3, GpuVec2 origin, f32 pixels_per_unit)
 {
     const f32 x1 = p1.x - origin.x;
     const f32 y1 = p1.y - origin.y;
@@ -670,9 +670,9 @@ f32 ttf_slug_ray_coverage(Vec2 p1, Vec2 p2, Vec2 p3, Vec2 origin, f32 pixels_per
     return coverage;
 }
 
-static Vec2 ttf_swap_xy(Vec2 v)
+static GpuVec2 ttf_swap_xy(GpuVec2 v)
 {
-    return vec2_new(v.y, v.x);
+    return gpu_vec2_new(v.y, v.x);
 }
 
 static f32 ttf_min3(f32 a, f32 b, f32 c)
@@ -762,9 +762,9 @@ void ttf_build_bands(TTFFont* font, u32 codepoint)
 }
 
 // Signed coverage of a ray cast from sample through the band containing it (see ttf_curve_for_axis for axes)
-static f32 ttf_slug_band_coverage(const TTFFont* font, const TTFGlyphOutline* outline, u32 axis, Vec2 sample, f32 pixels_per_unit)
+static f32 ttf_slug_band_coverage(const TTFFont* font, const TTFGlyphOutline* outline, u32 axis, GpuVec2 sample, f32 pixels_per_unit)
 {
-    const Vec2 origin = axis == 0 ? sample : ttf_swap_xy(sample);
+    const GpuVec2 origin = axis == 0 ? sample : ttf_swap_xy(sample);
     const f32 band_min = axis == 0 ? outline->y_min : outline->x_min;
     const f32 band_max = axis == 0 ? outline->y_max : outline->x_max;
 
@@ -797,7 +797,7 @@ f32 ttf_slug_coverage(const TTFFont* font, u32 codepoint, f32 x, f32 y, f32 pixe
         return 0.0f;
     }
 
-    const Vec2 sample = vec2_new(x, y);
+    const GpuVec2 sample = gpu_vec2_new(x, y);
     const f32 x_coverage = ttf_slug_band_coverage(font, outline, 0, sample, pixels_per_unit);
     // The +y ray runs on swapped axes, which mirrors the outline and flips the winding sign; abs() below absorbs it
     const f32 y_coverage = ttf_slug_band_coverage(font, outline, 1, sample, pixels_per_unit);
