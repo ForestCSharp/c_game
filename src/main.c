@@ -20,7 +20,7 @@
 #include "game_object/game_object.h"
 #include "uniforms.h"
 #include "gui.h"
-#include "debug_draw.h"
+#include "deferred.h"
 #include "task/task.h"
 #include "string_type.h"
 
@@ -31,6 +31,7 @@ typedef struct AnimationUpdateTaskData
 	AnimatedModel* animated_model;
 	real delta_time;
 	real global_animation_rate;
+	u32 frame_index;
 	sbuffer(AnimatedModelComponent*) components_to_update;
 } AnimationUpdateTaskData;
 
@@ -59,7 +60,7 @@ void animation_update_task(void* in_arg)
 			animated_model_update_animation(
 				animated_model, 
 				animated_model_component->current_anim_time,
-				animated_model_component->mapped_buffer_data
+				animated_model_component->mapped_buffer_data + task_data->frame_index * animated_model->num_joints
 			);
 		}
 	}
@@ -711,7 +712,7 @@ int main()
 			.inverse_mass = REAL_ZERO,
 			.elasticity = REAL_ONE,
 			.friction = REAL_HALF,
-			.debug_color = (GpuVec3){0, 1, 0},
+			.debug_color = (GpuVec3){0.8f, 0.8f, 0.8f},
 		});
 
 		// Freestanding box stack beside the drop grid.
@@ -852,7 +853,7 @@ int main()
 			GpuBufferCreateInfo joints_buffer_create_info = {
 				.usage = GPU_BUFFER_USAGE_STORAGE_BUFFER,
 				.is_cpu_visible = true,
-				.size = animated_model.joints_buffer_size,
+				.size = animated_model.joints_buffer_size * swapchain_count,
 				.data = NULL,
 			};
 			GpuBuffer joint_matrices_buffer;
@@ -860,6 +861,7 @@ int main()
 
 			AnimatedModelComponent animated_model_component_data = {
 				.animated_model = animated_model,
+				.disable_shadow_casting = true, // Cesium Man crowd
 				.joint_matrices_buffer = joint_matrices_buffer,
 				.mapped_buffer_data = gpu_map_buffer(&gpu_device, &joint_matrices_buffer),
 				.animation_rate = rand_real(REAL(0.0001), REAL_INT(5)),
@@ -961,31 +963,6 @@ int main()
 		);
 	}
 
-	GpuShaderCreateInfo vertex_shader_create_info = {
-		.filename = "bin/shaders/mesh_render.vert",
-	};
-	GpuShader geometry_vertex_shader;
-	gpu_create_shader(&gpu_device, &vertex_shader_create_info, &geometry_vertex_shader);
-
-	GpuShaderCreateInfo fragment_shader_create_info = {
-		.filename = "bin/shaders/mesh_render.frag",
-	};
-	GpuShader geometry_fragment_shader;
-	gpu_create_shader(&gpu_device, &fragment_shader_create_info, &geometry_fragment_shader);
-
-	GlobalUniformStruct global_uniform_data = {
-		.view = gpu_mat4(mat4_identity),
-		.projection = gpu_mat4(mat4_identity),
-		.eye = {0},
-	};
-	
-	GpuBufferCreateInfo global_uniform_buffer_create_info = {
-		.usage = GPU_BUFFER_USAGE_STORAGE_BUFFER,
-		.is_cpu_visible = true,
-		.size = sizeof(GlobalUniformStruct),
-		.data = NULL,
-	};
-
 	// Create Bind Group Layout
 	GpuBindGroupLayoutCreateInfo global_bind_group_layout_create_info = {
 		.index = 0,
@@ -1000,63 +977,14 @@ int main()
 	GpuBindGroupLayout global_bind_group_layout;
 	gpu_create_bind_group_layout(&gpu_device, &global_bind_group_layout_create_info, &global_bind_group_layout);
 
-	// Create Global Bind Group
-	GpuBindGroupCreateInfo global_bind_group_create_info = {
-		.layout = &global_bind_group_layout,
-	};
-
-	GpuBuffer global_uniform_buffers[swapchain_count];
-	GpuBindGroup global_bind_groups[swapchain_count];
-	for (i32 global_uniform_idx = 0; global_uniform_idx < swapchain_count; ++global_uniform_idx)
+	ViewBuffer camera_views[swapchain_count];
+	ViewBuffer shadow_views[swapchain_count][SHADOW_CASCADE_COUNT];
+	for (u32 frame = 0; frame < swapchain_count; ++frame)
 	{
-		gpu_create_buffer(&gpu_device, &global_uniform_buffer_create_info, &global_uniform_buffers[global_uniform_idx]);
-		gpu_create_bind_group(&gpu_device, &global_bind_group_create_info, &global_bind_groups[global_uniform_idx]);
-
-		//  Write updates to our global bind group
-		const GpuBindGroupUpdateInfo global_bind_group_update_info = {
-			.bind_group = &global_bind_groups[global_uniform_idx],
-			.num_writes = 1,
-			.writes = (GpuResourceWrite[1]){
-				{
-					.binding_index = 0,
-					.type = GPU_BINDING_TYPE_BUFFER,
-					.buffer_binding = {
-						.buffer = &global_uniform_buffers[global_uniform_idx],
-					},
-				},
-			},
-		};
-		gpu_update_bind_group(&gpu_device, &global_bind_group_update_info);
+		camera_views[frame] = create_view_buffer(&gpu_device, &global_bind_group_layout, sizeof(GlobalUniformStruct));
+		for (u32 i = 0; i < SHADOW_CASCADE_COUNT; ++i)
+			shadow_views[frame][i] = create_view_buffer(&gpu_device, &global_bind_group_layout, sizeof(GpuMat4));
 	}
-
-	GpuBindGroupLayout* geometry_pipeline_bind_group_layouts[] = { &global_bind_group_layout, &per_object_bind_group_layout };
-
-	GpuRenderPipelineCreateInfo geometry_render_pipeline_create_info = {
-		.vertex_shader = &geometry_vertex_shader,
-		.fragment_shader = &geometry_fragment_shader,
-		.num_bind_group_layouts = ARRAY_COUNT(geometry_pipeline_bind_group_layouts),
-		.bind_group_layouts = geometry_pipeline_bind_group_layouts,
-		.depth_test_enabled = true,
-	};
-	GpuRenderPipeline geometry_render_pipeline;
-	gpu_create_render_pipeline(&gpu_device, &geometry_render_pipeline_create_info, &geometry_render_pipeline);
-
-	// Depth must match the backbuffer, which is in pixels rather than window points
-	i32 framebuffer_width = 0;
-	i32 framebuffer_height = 0;
-	window_get_framebuffer_dimensions(&window, &framebuffer_width, &framebuffer_height);
-
-	GpuTextureCreateInfo depth_texture_create_info = {
-		.format = GPU_FORMAT_D32_SFLOAT,	
-		.extent = {
-			.width = framebuffer_width,
-			.height = framebuffer_height,
-			.depth = 1,
-		},
-		.usage = GPU_TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT,
-	};
-	GpuTexture depth_texture;
-	gpu_create_texture(&gpu_device, &depth_texture_create_info, &depth_texture);
 
 	// FCS TODO: move gui.h into gui/ add gui_render.h to that directory for all gui-rendering code
     // BEGIN GUI SETUP
@@ -1219,6 +1147,8 @@ int main()
 
 	GpuBindGroupLayout* gui_pipeline_bind_group_layouts[] = { &gui_bind_group_layout };
 	GpuRenderPipelineCreateInfo gui_render_pipeline_create_info = {
+		.num_color_attachments = 1,
+		.blend_enabled = true,
 		.vertex_shader = &gui_vertex_shader,
 		.fragment_shader = &gui_fragment_shader,
 		.num_bind_group_layouts = ARRAY_COUNT(gui_pipeline_bind_group_layouts),
@@ -1236,7 +1166,10 @@ int main()
 	// BEGIN DEBUG DRAW SETUP
 	DebugDrawContext debug_draw_context;
 	debug_draw_init(&gpu_device, &debug_draw_context);
-	// END DEBUG DRAW SETUP
+	const Vec3 sun_direction = vec3_normalize(vec3_new(REAL(-0.55), REAL_ONE, REAL(0.4)));
+	DeferredRenderer renderer = {.cascades_enabled = true};
+	deferred_init(&renderer, &gpu_device, &global_bind_group_layout, &per_object_bind_group_layout, &debug_draw_context.bind_group_layout);
+	sbuffer(MeshDraw) meshes = NULL;
 
 	u64 time = time_now();
     u32 current_frame = 0;
@@ -1276,6 +1209,20 @@ int main()
 
 		// Mouse is in current window points, so the GUI's screen size must track resizes
 		window_get_dimensions(&window, &window_width, &window_height);
+
+		if (window_width <= 0 || window_height <= 0) continue;
+		// gpu_reset_command_buffer will wait on the command buffer if its still in-flight
+		GpuCommandBuffer* command_buffer = &command_buffers[current_frame];
+		gpu_reset_command_buffer(&gpu_device, command_buffer);
+
+		GpuBackBuffer backbuffer;
+		gpu_get_next_backbuffer(&gpu_device, command_buffer, &backbuffer);
+		GpuTexture backbuffer_texture;
+		gpu_backbuffer_get_texture(&backbuffer, &backbuffer_texture);
+
+		GpuTextureExtent extent = gpu_texture_extent(&backbuffer_texture);
+		if (!extent.width || !extent.height) continue;
+		deferred_resize(&renderer, &gpu_device, extent);
 
 		i32 mouse_x, mouse_y;
 		window_get_mouse_pos(&window, &mouse_x, &mouse_y);
@@ -1330,6 +1277,12 @@ int main()
 		if (show_mouse && gui_button(&gui_context, impact_label, gpu_vec2_new(15, 100), gpu_vec2_new(270, 50)) == GUI_CLICKED)
 		{
 			physics_scene->recheck_impacts = !physics_scene->recheck_impacts;
+		}
+
+		const char* cascade_label = renderer.cascades_enabled ? "Shadow cascades: on" : "Shadow cascades: off";
+		if (show_mouse && gui_button(&gui_context, cascade_label, gpu_vec2_new(15, 150), gpu_vec2_new(270, 50)) == GUI_CLICKED)
+		{
+			renderer.cascades_enabled = !renderer.cascades_enabled;
 		}
 
 		if (!show_mouse) 
@@ -1388,6 +1341,7 @@ int main()
 					.animated_model = &animated_model,
 					.delta_time = delta_time,
 					.global_animation_rate = real_from_f32(global_animation_rate),
+					.frame_index = current_frame,
 					.components_to_update = NULL,
 				};
 			}
@@ -1663,7 +1617,8 @@ int main()
 			gpu_write_buffer(&gpu_device, &gui_vertex_buffer_write_info);
 		}
 
-		{	// Update Global Uniforms...
+		{	// Update camera and light views for this frame.
+			GlobalUniformStruct global_uniform_data = {};
 			Mat4 root_transform = trs_to_mat4(game_object_compute_global_transform(&game_object_manager, character.root_object_handle));
 			Vec3 root_position = mat4_get_translation(root_transform);
 			Mat4 cam_transform = trs_to_mat4(game_object_compute_global_transform(&game_object_manager, character.camera_object_handle));
@@ -1674,92 +1629,50 @@ int main()
 			cam_component->camera_forward = vec3_normalize(vec3_sub(root_position, cam_position));
 			const Vec3 cam_target = vec3_add(cam_position, cam_component->camera_forward);
 			global_uniform_data.view = gpu_mat4(mat4_look_at(cam_position, cam_target, cam_component->camera_up));
-			global_uniform_data.projection = gpu_mat4_perspective(cam_component->fov, (f32)window_width / window_height, 0.01f, 4000.0f);
+			const float near_plane = 0.01f, far_plane = 4000.0f;
+			global_uniform_data.projection = gpu_mat4_perspective(cam_component->fov, (f32)extent.width / extent.height, near_plane, far_plane);
+			global_uniform_data.light_dir = gpu_vec4_from_vec3(gpu_vec3(sun_direction), 0);
+			if (renderer.cascades_enabled)
+			{
+				update_cascades(&global_uniform_data, sun_direction, cam_position, cam_component->camera_forward, near_plane, far_plane);
+				for (u32 i = 0; i < SHADOW_CASCADE_COUNT; ++i)
+                {
+					gpu_write_buffer(&gpu_device, &(GpuBufferWriteInfo){
+						&shadow_views[current_frame][i].buffer, sizeof(GpuMat4), &global_uniform_data.light_clip[i],
+					});
+                }
+			}
 
 			global_uniform_data.eye = gpu_vec4(vec4_from_vec3(cam_position, REAL_ZERO));
 
 			GpuBufferWriteInfo global_uniform_buffer_write_info = {
-				.buffer = &global_uniform_buffers[current_frame],
+				.buffer = &camera_views[current_frame].buffer,
 				.size = sizeof(GlobalUniformStruct),
 				.data = &global_uniform_data,
 			};
 			gpu_write_buffer(&gpu_device, &global_uniform_buffer_write_info);
 		}
 
-		// gpu_reset_command_buffer will wait on the command buffer if its still in-flight
-		GpuCommandBuffer* command_buffer = &command_buffers[current_frame];
-		gpu_reset_command_buffer(&gpu_device, command_buffer);
-
-		GpuBackBuffer backbuffer;
-		gpu_get_next_backbuffer(&gpu_device, command_buffer, &backbuffer);
-		GpuTexture backbuffer_texture;
-		gpu_backbuffer_get_texture(&backbuffer, &backbuffer_texture);
-
-		// Geometry Pass
+		u32 mesh_count = 0;
+		for (i64 idx = 0; idx < sb_count(game_object_manager.game_object_array); ++idx)
 		{
-			GpuColorAttachmentDescriptor geometry_pass_color_attachments[] = {
-				{
-					.texture = &backbuffer_texture, 
-					.clear_color = {0.392f, 0.584f, 0.929f, 0.f},
-					.load_action = GPU_LOAD_ACTION_CLEAR,
-					.store_action = GPU_STORE_ACTION_STORE,
-				},
+			GameObjectHandle handle = {.idx = idx};
+			if (!OBJECT_IS_VALID(game_object_manager_ptr, handle)) continue;
+			ObjectRenderDataComponent* render = OBJECT_GET_COMPONENT(ObjectRenderDataComponent, game_object_manager_ptr, handle);
+			if (!render || !OBJECT_GET_COMPONENT(TransformComponent, game_object_manager_ptr, handle)) continue;
+			StaticModelComponent* model = OBJECT_GET_COMPONENT(StaticModelComponent, game_object_manager_ptr, handle);
+			AnimatedModelComponent* animated = OBJECT_GET_COMPONENT(AnimatedModelComponent, game_object_manager_ptr, handle);
+			if (!model && !animated) continue;
+
+			render->uniform_data[current_frame]->model = gpu_mat4(trs_to_mat4(game_object_compute_global_transform(game_object_manager_ptr, handle)));
+			MeshDraw draw = {
+				.object = &render->bind_groups[current_frame],
+				.index_count = model ? model->static_model.num_indices : animated->animated_model.num_indices,
+				.disable_shadow_casting = model ? model->disable_shadow_casting : animated->disable_shadow_casting,
 			};
-
-			GpuDepthAttachmentDescriptor geometry_pass_depth_attachment = {
-				.texture = &depth_texture,
-				.clear_depth = 1.0f,
-				.load_action = GPU_LOAD_ACTION_CLEAR,
-				.store_action = GPU_STORE_ACTION_STORE,
-			};
-
-			GpuRenderPassCreateInfo geometry_render_pass_create_info = {
-				.num_color_attachments = ARRAY_COUNT(geometry_pass_color_attachments), 
-				.color_attachments = geometry_pass_color_attachments,
-				.depth_attachment = &geometry_pass_depth_attachment,
-				.command_buffer = command_buffer,
-			};
-			GpuRenderPass geometry_render_pass;
-			gpu_begin_render_pass(&gpu_device, &geometry_render_pass_create_info, &geometry_render_pass);
-			gpu_render_pass_set_render_pipeline(&geometry_render_pass, &geometry_render_pipeline);
-			gpu_render_pass_set_bind_group(&geometry_render_pass, &geometry_render_pipeline, &global_bind_groups[current_frame]);
-
-			for (i64 obj_idx = 0; obj_idx < sb_count(game_object_manager.game_object_array); ++obj_idx)
-			{
-				GameObjectHandle object_handle = {.idx = obj_idx, };
-				if (!OBJECT_IS_VALID(&game_object_manager, object_handle)) 
-				{
-					continue;
-				}
-
-				TransformComponent* transform_component = OBJECT_GET_COMPONENT(TransformComponent, &game_object_manager, object_handle);
-				ObjectRenderDataComponent* render_data_component = OBJECT_GET_COMPONENT(ObjectRenderDataComponent, &game_object_manager, object_handle);
-				if (transform_component && render_data_component)
-				{
-					StaticModelComponent* static_model_component = OBJECT_GET_COMPONENT(StaticModelComponent, &game_object_manager, object_handle);
-					AnimatedModelComponent* animated_model_component = OBJECT_GET_COMPONENT(AnimatedModelComponent, &game_object_manager, object_handle);
-
-					// Need one of these to draw a mesh
-					if (!static_model_component && !animated_model_component)
-					{
-						continue;
-					}
-
-					//Assign to our persistently mapped storage
-					render_data_component->uniform_data[current_frame]->model = gpu_mat4(trs_to_mat4(game_object_compute_global_transform(&game_object_manager, object_handle))); 
-					gpu_render_pass_set_bind_group(&geometry_render_pass, &geometry_render_pipeline, &render_data_component->bind_groups[current_frame]);	
-
-					if (static_model_component)
-					{
-						gpu_render_pass_draw(&geometry_render_pass, 0, static_model_component->static_model.num_indices);
-					}
-					else if (animated_model_component)
-					{
-						gpu_render_pass_draw(&geometry_render_pass, 0, animated_model_component->animated_model.num_indices);
-					}
-				}
-			}
-			gpu_end_render_pass(&geometry_render_pass);
+			if (mesh_count == sb_count(meshes)) sb_push(meshes, draw);
+			else meshes[mesh_count] = draw;
+			++mesh_count;
 		}
 
 		// Render Physics Bodies
@@ -1852,16 +1765,11 @@ int main()
 				.shade = false,
 			});
 
-			debug_draw_end_frame(&debug_draw_context, &gpu_device, &global_uniform_data.view, &global_uniform_data.projection);
-
-			DebugDrawRecordInfo debug_draw_record_info = {
-				.gpu_device = &gpu_device,
-				.command_buffer = command_buffer,
-				.color_texture = &backbuffer_texture,
-				.depth_texture = &depth_texture,
-			};
-			debug_draw_record_commands(&debug_draw_context, &debug_draw_record_info);
+			debug_draw_end_frame(&debug_draw_context, &gpu_device);
 		}
+
+		deferred_render(&renderer, &gpu_device, command_buffer, &backbuffer_texture, &camera_views[current_frame],
+			shadow_views[current_frame], meshes, mesh_count, &debug_draw_context);
 
 		// GUI Pass
 		{
@@ -1899,13 +1807,18 @@ int main()
 	// Cleanup
 	static_model_free(&gpu_device, &static_model);
 
-	gpu_destroy_texture(&gpu_device, &depth_texture);
+	sb_free(meshes);
+	deferred_shutdown(&renderer, &gpu_device);
+	debug_draw_shutdown(&gpu_device, &debug_draw_context);
 
-
-	for (i32 swapchain_idx = 0; swapchain_idx < swapchain_count; ++swapchain_idx)
+	for (u32 frame = 0; frame < swapchain_count; ++frame)
 	{
-		gpu_destroy_buffer(&gpu_device, &global_uniform_buffers[swapchain_idx]);
-		gpu_destroy_bind_group(&gpu_device, &global_bind_groups[swapchain_idx]);
+		destroy_view_buffer(&gpu_device, &camera_views[frame]);
+		for (u32 i = 0; i < SHADOW_CASCADE_COUNT; ++i)
+        {
+			destroy_view_buffer(&gpu_device, &shadow_views[frame][i]);
+        }
+		gpu_destroy_command_buffer(&gpu_device, &command_buffers[frame]);
 	}
 	gpu_destroy_bind_group_layout(&gpu_device, &global_bind_group_layout);
 

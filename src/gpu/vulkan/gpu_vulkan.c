@@ -81,6 +81,8 @@ struct GpuDevice
 	u32 current_image_index;
     u32 swapchain_image_count;
 	GpuTexture* swapchain_images;
+	VkSemaphore* present_ready; // Reuse only after acquiring the same image again
+	Window* window;
 
     // Memory
     int num_memory_types;
@@ -129,6 +131,8 @@ struct GpuBuffer
 struct GpuTexture
 {
 	GpuFormat format;
+	GpuTextureExtent extent;
+	VkImageLayout layout;
 	
 	VkImage vk_image;
 	VkImageView vk_image_view;
@@ -280,51 +284,61 @@ GpuVulkanPhysicalDeviceData gpu_vulkan_choose_physical_device(VkInstance vk_inst
     };
 }
 
-typedef struct GpuVkImageBarrier
+typedef struct ImageAccess
 {
-    VkImage vk_image;
-    VkPipelineStageFlags src_stage;
-    VkPipelineStageFlags dst_stage;
-    VkImageLayout old_layout;
-    VkImageLayout new_layout;
-	VkImageAspectFlags aspect_mask;
+	VkPipelineStageFlags stages;
+	VkAccessFlags access;
+} ImageAccess;
 
-} GpuVkImageBarrier;
-
-void gpu_cmd_vk_image_barrier(VkCommandBuffer in_vk_command_buffer, GpuVkImageBarrier* in_barrier)
+static ImageAccess image_access(VkImageLayout layout)
 {
-    VkImageMemoryBarrier vk_image_memory_barrier = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .pNext = NULL,
-        .srcAccessMask = 0, 
-        .dstAccessMask = 0,
-        .oldLayout = in_barrier->old_layout,
-        .newLayout = in_barrier->new_layout,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = in_barrier->vk_image,
-        .subresourceRange =
-		{
-			.aspectMask = in_barrier->aspect_mask,
-			.baseMipLevel = 0,
-			.levelCount = 1,
-			.baseArrayLayer = 0,
-			.layerCount = 1,
+	switch (layout)
+	{
+		case VK_IMAGE_LAYOUT_UNDEFINED:
+			return (ImageAccess){VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0};
+		case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+			return (ImageAccess){VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT};
+		case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
+			return (ImageAccess){VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+				VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
+		case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+			return (ImageAccess){VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_ACCESS_SHADER_READ_BIT};
+		case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+			return (ImageAccess){VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
+		case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR:
+			return (ImageAccess){VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0};
+		default: assert(false); return (ImageAccess){0};
+	}
+}
+
+// All graphics and upload work uses the same queue. A same-layout barrier also
+// makes stored attachment writes visible to a subsequent pass with LOAD.
+static void transition_image(VkCommandBuffer commands, GpuTexture* texture, VkImageLayout layout)
+{
+	ImageAccess src = image_access(texture->layout);
+	ImageAccess dst = image_access(layout);
+	VkImageMemoryBarrier barrier = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+		.srcAccessMask = src.access, .dstAccessMask = dst.access,
+		.oldLayout = texture->layout, .newLayout = layout,
+		.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.image = texture->vk_image,
+		.subresourceRange = {
+			.aspectMask = texture->vk_format == VK_FORMAT_D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
+			.levelCount = 1, .layerCount = 1,
 		},
-    };
+	};
+	vkCmdPipelineBarrier(commands, src.stages, dst.stages, 0, 0, NULL, 0, NULL, 1, &barrier);
+	texture->layout = layout;
+}
 
-    vkCmdPipelineBarrier(
-		in_vk_command_buffer, 
-		in_barrier->src_stage, 
-		in_barrier->dst_stage,
-		 0,    // dependencyFlags
-		 0,    // memoryBarrierCount
-		 NULL, // pMemoryBarriers
-		 0,    // bufferMemoryBarrierCount
-		 NULL, // pBufferMemoryBarriers
-		 1,    // imageMemoryBarrierCount
-		 &vk_image_memory_barrier
-	);
+GpuTextureExtent gpu_texture_extent(const GpuTexture* texture) { return texture->extent; }
+
+void gpu_prepare_texture_for_sampling(GpuCommandBuffer* commands, GpuTexture* texture)
+{
+	if (texture->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+		transition_image(commands->vk_command_buffer, texture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 void gpu_vk_resize_swapchain(GpuDevice* in_device, const Window* const window);
@@ -514,8 +528,6 @@ void gpu_create_device(Window* in_window, GpuDevice* out_device)
         .pQueueCreateInfos = &graphics_queue_create_info,
         .queueCreateInfoCount = 1,
         .pEnabledFeatures = NULL,
-        .enabledLayerCount = validation_layer_count,
-        .ppEnabledLayerNames = validation_layers,
         .enabledExtensionCount = device_extension_count,
         .ppEnabledExtensionNames = device_extensions,
     };
@@ -563,6 +575,7 @@ void gpu_create_device(Window* in_window, GpuDevice* out_device)
 		.debug_messenger = debug_messenger,
 		.pfn_set_object_name = (PFN_vkSetDebugUtilsObjectNameEXT)vkGetInstanceProcAddr(vk_instance, "vkSetDebugUtilsObjectNameEXT"),
 		// Surface + Swapchain
+		.window = in_window,
 		.surface = surface,
 		.present_mode = physical_device_data.present_mode,
         .surface_format = physical_device_data.surface_format,
@@ -579,10 +592,22 @@ void gpu_create_device(Window* in_window, GpuDevice* out_device)
     gpu_vk_resize_swapchain(out_device, in_window);	
 }
 
+static void destroy_swapchain(GpuDevice* device)
+{
+	for (u32 i = 0; i < device->swapchain_image_count; ++i)
+	{
+		vkDestroySemaphore(device->vk_device, device->present_ready[i], NULL);
+		vkDestroyImageView(device->vk_device, device->swapchain_images[i].vk_image_view, NULL);
+	}
+	FCS_MEM_FREE(device->present_ready);
+	FCS_MEM_FREE(device->swapchain_images);
+	vkDestroySwapchainKHR(device->vk_device, device->swapchain, NULL);
+}
+
 void gpu_destroy_device(GpuDevice* in_device)
 {
 	gpu_device_wait_idle(in_device);
-	vkDestroySwapchainKHR(in_device->vk_device, in_device->swapchain, NULL);
+	destroy_swapchain(in_device);
 	vkDestroyCommandPool(in_device->vk_device, in_device->graphics_command_pool, NULL);
 	vkDestroyDevice(in_device->vk_device, NULL);
 }
@@ -603,7 +628,7 @@ void gpu_vk_resize_swapchain(GpuDevice* in_device, const Window* const in_window
 
     if (in_device->swapchain != VK_NULL_HANDLE)
     {
-        vkDestroySwapchainKHR(in_device->vk_device, in_device->swapchain, NULL);
+        destroy_swapchain(in_device);
     }
 
     int swapchain_width = 0;
@@ -617,8 +642,11 @@ void gpu_vk_resize_swapchain(GpuDevice* in_device, const Window* const in_window
         .height = CLAMP(swapchain_height, surface_capabilities.minImageExtent.height,surface_capabilities.maxImageExtent.height),
     };
 
+	if (surface_capabilities.currentExtent.width != UINT32_MAX)
+		in_device->swapchain_extent = surface_capabilities.currentExtent;
+
     u32 swapchain_image_count = surface_capabilities.minImageCount + 1;
-    if (swapchain_image_count > surface_capabilities.maxImageCount)
+    if (surface_capabilities.maxImageCount && swapchain_image_count > surface_capabilities.maxImageCount)
     {
         swapchain_image_count = surface_capabilities.maxImageCount;
     }
@@ -646,22 +674,15 @@ void gpu_vk_resize_swapchain(GpuDevice* in_device, const Window* const in_window
     VkImage swapchain_images[swapchain_image_count];
     VK_CHECK(vkGetSwapchainImagesKHR(in_device->vk_device, in_device->swapchain, &swapchain_image_count, swapchain_images));
 	
-	// Clean up old image views here before freeing swapchain_images
-	u32 old_swapchain_image_count = in_device->swapchain_image_count;
-    for (i32 i = 0; i < old_swapchain_image_count; ++i)
-    {
-		vkDestroyImageView(in_device->vk_device, in_device->swapchain_images[i].vk_image_view, NULL);
-	}
-
-    if (in_device->swapchain_images != NULL)
-    {
-        FCS_MEM_FREE(in_device->swapchain_images);
-    }
+	in_device->present_ready = FCS_MEM_ALLOC(swapchain_image_count * sizeof(VkSemaphore));
     in_device->swapchain_images = FCS_MEM_ALLOC(swapchain_image_count * sizeof(GpuTexture));
     for (i32 i = 0; i < swapchain_image_count; ++i)
     {
+		VK_CHECK(vkCreateSemaphore(in_device->vk_device, &(VkSemaphoreCreateInfo){.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO},
+			NULL, &in_device->present_ready[i]));
         in_device->swapchain_images[i] = (GpuTexture){
             .vk_image = swapchain_images[i],
+			.extent = {in_device->swapchain_extent.width, in_device->swapchain_extent.height, 1},
 			.vk_image_view = VK_NULL_HANDLE,
             .vk_format = in_device->surface_format.format,
             .memory = NULL, // Memory managed externally
@@ -878,7 +899,7 @@ void gpu_update_bind_group(GpuDevice* in_device, const GpuBindGroupUpdateInfo* i
 				vk_descriptor_image_infos[write_idx] = (VkDescriptorImageInfo) {
 					.sampler = NULL,
 					.imageView = resource_write->texture_binding.texture->vk_image_view,
-					.imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+					.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 				};
 				break;
 			}
@@ -938,6 +959,8 @@ VkPolygonMode gpu_polygon_mode_to_vk_polygon_mode(GpuPolygonMode in_mode)
 	}
 }
 
+VkFormat gpu_format_to_vk_format(GpuFormat in_format);
+
 void gpu_create_render_pipeline(GpuDevice* in_device, GpuRenderPipelineCreateInfo* in_create_info, GpuRenderPipeline* out_render_pipeline)
 {
 	VkPipelineShaderStageCreateInfo vertex_shader_stage_create_info = {
@@ -950,7 +973,7 @@ void gpu_create_render_pipeline(GpuDevice* in_device, GpuRenderPipelineCreateInf
 	VkPipelineShaderStageCreateInfo fragment_shader_stage_create_info = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
 		.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-		.module = in_create_info->fragment_shader->vk_shader_module,
+		.module = in_create_info->fragment_shader ? in_create_info->fragment_shader->vk_shader_module : VK_NULL_HANDLE,
 		.pName = "main",
 	};
 
@@ -1033,19 +1056,28 @@ void gpu_create_render_pipeline(GpuDevice* in_device, GpuRenderPipelineCreateInf
 		.maxDepthBounds = 1.0f,
 	};
 
-	VkPipelineColorBlendAttachmentState color_blending_attachments[] = {{
-		.blendEnable = VK_TRUE,
-		.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
-		.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-		.colorBlendOp = VK_BLEND_OP_ADD,
-		.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
-		.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
-		.alphaBlendOp = VK_BLEND_OP_ADD,
-		.colorWriteMask = VK_COLOR_COMPONENT_R_BIT 
-						| VK_COLOR_COMPONENT_G_BIT
-						| VK_COLOR_COMPONENT_B_BIT
-						| VK_COLOR_COMPONENT_A_BIT,
-	}};
+	const u32 color_count = in_create_info->num_color_attachments;
+	assert(color_count <= GPU_MAX_COLOR_ATTACHMENTS);
+	VkPipelineColorBlendAttachmentState color_blending_attachments[GPU_MAX_COLOR_ATTACHMENTS];
+	VkFormat vk_color_attachment_formats[GPU_MAX_COLOR_ATTACHMENTS];
+	for (u32 i = 0; i < color_count; ++i)
+	{
+		vk_color_attachment_formats[i] = in_create_info->color_formats
+			? gpu_format_to_vk_format(in_create_info->color_formats[i]) : in_device->surface_format.format;
+		color_blending_attachments[i] = (VkPipelineColorBlendAttachmentState){
+			.blendEnable = in_create_info->blend_enabled,
+			.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+			.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+			.colorBlendOp = VK_BLEND_OP_ADD,
+			.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+			.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+			.alphaBlendOp = VK_BLEND_OP_ADD,
+			.colorWriteMask = VK_COLOR_COMPONENT_R_BIT
+							| VK_COLOR_COMPONENT_G_BIT
+							| VK_COLOR_COMPONENT_B_BIT
+							| VK_COLOR_COMPONENT_A_BIT,
+		};
+	}
 
 	VkPipelineColorBlendStateCreateInfo color_blending = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
@@ -1053,7 +1085,7 @@ void gpu_create_render_pipeline(GpuDevice* in_device, GpuRenderPipelineCreateInf
 		.flags = 0,
 		.logicOpEnable = VK_FALSE,
 		.logicOp = VK_LOGIC_OP_COPY,
-		.attachmentCount = 1, // TODO: based on num color attachments
+		.attachmentCount = color_count,
 		.pAttachments = color_blending_attachments,
 		.blendConstants = {0.0f, 0.0f, 0.0f, 0.0f}
 	};
@@ -1076,16 +1108,11 @@ void gpu_create_render_pipeline(GpuDevice* in_device, GpuRenderPipelineCreateInf
 	VkPipelineLayout vk_pipeline_layout;
 	VK_CHECK(vkCreatePipelineLayout(in_device->vk_device, &pipeline_layout_create_info, NULL, &vk_pipeline_layout));
 
-	const VkFormat vk_color_attachment_formats[] = {
-		in_device->surface_format.format,
-	};
-
-	//FCS TODO: Pass attachment formats in create_info
 	VkPipelineRenderingCreateInfo vk_pipeline_rendering_create_info = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
 		.pNext = NULL,
 		.viewMask = 0,
-		.colorAttachmentCount = ARRAY_COUNT(vk_color_attachment_formats),
+		.colorAttachmentCount = color_count,
 		.pColorAttachmentFormats = vk_color_attachment_formats,
 		.depthAttachmentFormat = in_create_info->depth_test_enabled ? VK_FORMAT_D32_SFLOAT : VK_FORMAT_UNDEFINED, 
 		.stencilAttachmentFormat = VK_FORMAT_UNDEFINED,
@@ -1095,7 +1122,7 @@ void gpu_create_render_pipeline(GpuDevice* in_device, GpuRenderPipelineCreateInf
 		.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
 		.pNext = &vk_pipeline_rendering_create_info,
 		.flags = 0,
-		.stageCount = 2,
+		.stageCount = in_create_info->fragment_shader ? 2 : 1,
 		.pStages = shader_stages,
 		.pVertexInputState = &vertex_input,
 		.pInputAssemblyState = &input_assembly,
@@ -1120,6 +1147,12 @@ void gpu_create_render_pipeline(GpuDevice* in_device, GpuRenderPipelineCreateInf
 		.vk_pipeline = vk_pipeline,
 		.vk_pipeline_layout = vk_pipeline_layout,
 	};
+}
+
+void gpu_destroy_render_pipeline(GpuDevice* device, GpuRenderPipeline* pipeline)
+{
+	vkDestroyPipeline(device->vk_device, pipeline->vk_pipeline, NULL);
+	vkDestroyPipelineLayout(device->vk_device, pipeline->vk_pipeline_layout, NULL);
 }
 
 #define MB * 1024 * 1024ULL
@@ -1529,6 +1562,7 @@ VkFormat gpu_format_to_vk_format(GpuFormat in_format)
 	{
 		case GPU_FORMAT_RGBA8_UNORM: return VK_FORMAT_R8G8B8A8_UNORM;
 		case GPU_FORMAT_D32_SFLOAT: return VK_FORMAT_D32_SFLOAT;
+		case GPU_FORMAT_RGBA32_SFLOAT: return VK_FORMAT_R32G32B32A32_SFLOAT;
 		default: 
 			printf("gpu_format_to_vk_format: Unimplemented Format\n");
 			exit(0);
@@ -1642,7 +1676,7 @@ void gpu_create_texture(GpuDevice* in_device, const GpuTextureCreateInfo* in_cre
 		default: break;
 	}
 
-	// FCS TODO: Set aspectMask based on format
+
     VkImageViewCreateInfo vk_image_view_create_info = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .flags = 0,
@@ -1654,7 +1688,7 @@ void gpu_create_texture(GpuDevice* in_device, const GpuTextureCreateInfo* in_cre
         .components.g = VK_COMPONENT_SWIZZLE_IDENTITY,
         .components.b = VK_COMPONENT_SWIZZLE_IDENTITY,
         .components.a = VK_COMPONENT_SWIZZLE_IDENTITY,
-        .subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .subresourceRange.aspectMask = vk_format == VK_FORMAT_D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
         .subresourceRange.baseMipLevel = 0,
         .subresourceRange.levelCount = 1,
         .subresourceRange.baseArrayLayer = 0,
@@ -1666,6 +1700,7 @@ void gpu_create_texture(GpuDevice* in_device, const GpuTextureCreateInfo* in_cre
 
 	*out_texture = (GpuTexture) {
 		.format = in_create_info->format,
+		.extent = extent,
 		.vk_image = vk_image,
 		.vk_image_view = vk_image_view,
 		.vk_format = vk_format,
@@ -1734,6 +1769,7 @@ void gpu_write_texture(GpuDevice* in_device, const GpuTextureWriteInfo* in_uploa
 		}
 	};
 
+	transition_image(vk_staging_command_buffer, texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     vkCmdCopyBufferToImage(
 		vk_staging_command_buffer, 
 		texture_upload_buffer.vk_buffer, 
@@ -1743,17 +1779,7 @@ void gpu_write_texture(GpuDevice* in_device, const GpuTextureWriteInfo* in_uploa
 		&vk_buffer_image_copy
 	);
 
-	gpu_cmd_vk_image_barrier(
-		vk_staging_command_buffer, 
-		&(GpuVkImageBarrier){
-			.vk_image = texture->vk_image,
-			.src_stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-			.dst_stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-			.old_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-			.new_layout = VK_IMAGE_LAYOUT_GENERAL,
-			.aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT,
-		}
-	);
+	transition_image(vk_staging_command_buffer, texture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
 	VK_CHECK(vkEndCommandBuffer(vk_staging_command_buffer));
     VkSubmitInfo vk_submit_info = {
@@ -1826,8 +1852,8 @@ void gpu_create_sampler(GpuDevice* in_device, const GpuSamplerCreateInfo* in_cre
         .mipLodBias = 0.0f,
         .anisotropyEnable = in_create_info->max_anisotropy != 0,
         .maxAnisotropy = (float)in_create_info->max_anisotropy,
-        .compareEnable = VK_FALSE,
-        .compareOp = VK_COMPARE_OP_NEVER,
+        .compareEnable = in_create_info->compare_less_equal,
+        .compareOp = VK_COMPARE_OP_LESS_OR_EQUAL,
         .minLod = 0.0f,
         .maxLod = 0.0f,
         .borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
@@ -1919,34 +1945,21 @@ void gpu_get_next_backbuffer(GpuDevice* in_device, GpuCommandBuffer* in_command_
 	VkFence vk_fence;
 	VK_CHECK(vkCreateFence(in_device->vk_device, &vk_fence_create_info, NULL, &vk_fence));
 
-    vkAcquireNextImageKHR(
-		in_device->vk_device, 
-		in_device->swapchain, 
-		UINT64_MAX, 
-		VK_NULL_HANDLE,
-		vk_fence, //FCS TODO: TEMP
-		&in_device->current_image_index
-	);
-
-	//FCS TODO: TEMP
-	vkWaitForFences(in_device->vk_device, 1, &vk_fence, VK_TRUE, UINT64_MAX);
+	VkResult acquired;
+	do
+	{
+		acquired = vkAcquireNextImageKHR(in_device->vk_device, in_device->swapchain, UINT64_MAX,
+			VK_NULL_HANDLE, vk_fence, &in_device->current_image_index);
+		if (acquired == VK_ERROR_OUT_OF_DATE_KHR) gpu_vk_resize_swapchain(in_device, in_device->window);
+	} while (acquired == VK_ERROR_OUT_OF_DATE_KHR);
+	if (acquired != VK_SUBOPTIMAL_KHR) VK_CHECK(acquired);
+	VK_CHECK(vkWaitForFences(in_device->vk_device, 1, &vk_fence, VK_TRUE, UINT64_MAX));
 	vkDestroyFence(in_device->vk_device, vk_fence, NULL);
 
 	*out_backbuffer = (GpuBackBuffer) {
 		.texture = in_device->swapchain_images[in_device->current_image_index],
 	};
 
-	gpu_cmd_vk_image_barrier(
-		in_command_buffer->vk_command_buffer, 
-		&(GpuVkImageBarrier){
-			.vk_image = out_backbuffer->texture.vk_image,
-			.src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-			.dst_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-			.old_layout = VK_IMAGE_LAYOUT_UNDEFINED,
-			.new_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-			.aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT,
-		}
-	);
 }
 
 void gpu_backbuffer_get_texture(GpuBackBuffer* in_backbuffer, GpuTexture* out_texture)
@@ -1977,13 +1990,17 @@ VkAttachmentStoreOp gpu_store_action_to_vulkan_store_op(GpuStoreAction in_store_
 
 void gpu_begin_render_pass(GpuDevice* in_device, GpuRenderPassCreateInfo* in_create_info, GpuRenderPass* out_render_pass)
 {
-	VkExtent2D rendering_extent = in_device->swapchain_extent;
+	assert(in_create_info->num_color_attachments <= GPU_MAX_COLOR_ATTACHMENTS);
+	GpuTexture* target = in_create_info->num_color_attachments
+		? in_create_info->color_attachments[0].texture : in_create_info->depth_attachment->texture;
+	VkExtent2D rendering_extent = {target->extent.width, target->extent.height};
 
-    VkRenderingAttachmentInfo vk_color_attachments[in_create_info->num_color_attachments];
+    VkRenderingAttachmentInfo vk_color_attachments[GPU_MAX_COLOR_ATTACHMENTS];
     for (u32 color_attachment_idx = 0; color_attachment_idx < in_create_info->num_color_attachments; ++color_attachment_idx)
     {
 		GpuColorAttachmentDescriptor* color_attachment_desc = &in_create_info->color_attachments[color_attachment_idx];
 		GpuTexture* color_attachment_texture = color_attachment_desc->texture;
+		transition_image(in_create_info->command_buffer->vk_command_buffer, color_attachment_texture, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
 		vk_color_attachments[color_attachment_idx] = (VkRenderingAttachmentInfo) {	
 			.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -2031,17 +2048,8 @@ void gpu_begin_render_pass(GpuDevice* in_device, GpuRenderPassCreateInfo* in_cre
 			},
 		};
 
-		gpu_cmd_vk_image_barrier(
-			in_create_info->command_buffer->vk_command_buffer, 
-			&(GpuVkImageBarrier){
-				.vk_image = depth_attachment_texture->vk_image,
-				.src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-				.dst_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-				.old_layout = VK_IMAGE_LAYOUT_UNDEFINED,
-				.new_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-				.aspect_mask = VK_IMAGE_ASPECT_DEPTH_BIT,
-			}
-		);
+		transition_image(in_create_info->command_buffer->vk_command_buffer, depth_attachment_texture,
+			VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 	}
 
     VkRenderingInfo vk_rendering_info = {
@@ -2137,31 +2145,21 @@ void gpu_render_pass_draw(GpuRenderPass* in_render_pass, u32 vertex_start, u32 v
 
 void gpu_present_backbuffer(GpuDevice* in_device, GpuCommandBuffer* in_command_buffer, GpuBackBuffer* in_backbuffer)
 {
-	//FCS TODO: Proper Synchronization...
-
 	in_device->has_pending_present_info = true;
     in_device->pending_vk_present_info = (VkPresentInfoKHR) {
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
         .pNext = NULL,
-        .waitSemaphoreCount = 0, //wait_semaphore ? 1 : 0,
-        .pWaitSemaphores = NULL, //wait_semaphore ? &wait_semaphore->vk_semaphore : NULL,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &in_device->present_ready[in_device->current_image_index],
         .swapchainCount = 1,
         .pSwapchains = &in_device->swapchain,
         .pImageIndices = &in_device->current_image_index,
         .pResults = NULL,
     };
 
-	gpu_cmd_vk_image_barrier(
-		in_command_buffer->vk_command_buffer, 
-		&(GpuVkImageBarrier){
-			.vk_image = in_backbuffer->texture.vk_image,
-			.src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-			.dst_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-			.old_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-			.new_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-			.aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT,
-		}
-	);
+	// The acquired image was used as a color attachment by the final pass.
+	in_backbuffer->texture.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+	transition_image(in_command_buffer->vk_command_buffer, &in_backbuffer->texture, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
 }
 
 void gpu_commit_command_buffer(GpuDevice* in_device, GpuCommandBuffer* in_command_buffer)
@@ -2176,8 +2174,8 @@ void gpu_commit_command_buffer(GpuDevice* in_device, GpuCommandBuffer* in_comman
         .pWaitDstStageMask = NULL,
         .commandBufferCount = 1,
         .pCommandBuffers = &in_command_buffer->vk_command_buffer,
-        .signalSemaphoreCount = 0,
-        .pSignalSemaphores = NULL,
+        .signalSemaphoreCount = in_device->has_pending_present_info ? 1 : 0,
+        .pSignalSemaphores = in_device->pending_vk_present_info.pWaitSemaphores,
     };
 
 	in_command_buffer->is_submitted = true;

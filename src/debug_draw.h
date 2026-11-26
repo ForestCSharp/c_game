@@ -27,12 +27,6 @@ typedef struct DebugDrawVertex
     GpuVec4 color;
 } DebugDrawVertex;
 
-typedef struct DebugDrawUniformStruct
-{
-	GpuMat4 view;
-	GpuMat4 projection;
-} DebugDrawUniformStruct;
-
 typedef struct DebugDrawList
 {
 	sbuffer(DebugDrawVertex) vertices;
@@ -42,7 +36,7 @@ typedef struct DebugDrawList
 	GpuBindGroup bind_group;
 } DebugDrawList;
 
-DebugDrawList debug_draw_list_init(GpuDevice* in_gpu_device, GpuBindGroupLayout* in_bind_group_layout, GpuBuffer* in_uniform_buffer)
+DebugDrawList debug_draw_list_init(GpuDevice* in_gpu_device, GpuBindGroupLayout* in_bind_group_layout)
 {	
 	// vertex storage buffer create info
 	const u32 max_vertices_size = sizeof(DebugDrawVertex) * DEBUG_DRAW_MAX_VERTICES;
@@ -75,24 +69,17 @@ DebugDrawList debug_draw_list_init(GpuDevice* in_gpu_device, GpuBindGroupLayout*
 
 	const GpuBindGroupUpdateInfo bind_group_update_info = {
 		.bind_group = &bind_group,
-		.num_writes = 3,
-		.writes = (GpuResourceWrite[3]){
+		.num_writes = 2,
+		.writes = (GpuResourceWrite[2]){
 			{
 				.binding_index = 0,
-				.type = GPU_BINDING_TYPE_BUFFER,
-				.buffer_binding = {
-					.buffer = in_uniform_buffer,
-				},
-			},
-			{
-				.binding_index = 1,
 				.type = GPU_BINDING_TYPE_BUFFER,
 				.buffer_binding = {
 					.buffer = &vertex_buffer,
 				},
 			},
 			{
-				.binding_index = 2,
+				.binding_index = 1,
 				.type = GPU_BINDING_TYPE_BUFFER,
 				.buffer_binding = {
 					.buffer = &index_buffer,
@@ -137,34 +124,19 @@ void debug_draw_list_write_buffers(DebugDrawList* in_draw_list, GpuDevice* in_gp
 
 typedef struct DebugDrawData
 {
-	GpuBuffer uniform_buffer; 
-	DebugDrawUniformStruct* uniform_data;	
-
 	// Draw lists, one per draw type
 	DebugDrawList draw_lists[_DEBUG_DRAW_TYPE_COUNT];
 } DebugDrawData;
 
 typedef struct DebugDrawContext
 {
-	i32 backbuffer_count;
 	i32 current_swapchain_index;
 	sbuffer(DebugDrawData) draw_data;
 
 	// Bind group layout common to all debug drawing operations
 	GpuBindGroupLayout bind_group_layout;
 
-	// Render pipelines, one per draw type
-	GpuRenderPipeline render_pipelines[_DEBUG_DRAW_TYPE_COUNT];
 } DebugDrawContext;
-
-typedef struct DebugDrawRecordInfo
-{
-	GpuDevice* gpu_device;
-	GpuCommandBuffer* command_buffer;
-	GpuTexture* color_texture;
-	GpuTexture* depth_texture;
-
-} DebugDrawRecordInfo;
 
 // Debug Drawing... essentially ImGui but for 3D Objects (all verts are in world space...)
 
@@ -175,76 +147,22 @@ void debug_draw_init(GpuDevice* in_gpu_device, DebugDrawContext* out_debug_draw_
 
 	*out_debug_draw_context = (DebugDrawContext){};
 
-	GpuShaderCreateInfo vertex_shader_create_info = {
-		.filename = "bin/shaders/debug_draw.vert",
+	GpuResourceBinding bindings[] = {
+		{GPU_BINDING_TYPE_BUFFER, GPU_SHADER_STAGE_VERTEX},
+		{GPU_BINDING_TYPE_BUFFER, GPU_SHADER_STAGE_VERTEX},
 	};
-	GpuShader vertex_shader;
-	gpu_create_shader(in_gpu_device, &vertex_shader_create_info, &vertex_shader);
-
-	GpuShaderCreateInfo fragment_shader_create_info = {
-		.filename = "bin/shaders/debug_draw.frag",
-	};
-	GpuShader fragment_shader;
-	gpu_create_shader(in_gpu_device, &fragment_shader_create_info, &fragment_shader);
-
-	GpuBindGroupLayoutCreateInfo bind_group_layout_create_info = {
-		.index = 0,
-		.num_bindings = 3,
-		.bindings = (GpuResourceBinding[3]){
-			{
-				.type = GPU_BINDING_TYPE_BUFFER,
-				.shader_stages = GPU_SHADER_STAGE_VERTEX,	
-			},
-			{
-				.type = GPU_BINDING_TYPE_BUFFER,
-				.shader_stages = GPU_SHADER_STAGE_VERTEX,	
-			},
-			{
-				.type = GPU_BINDING_TYPE_BUFFER,
-				.shader_stages = GPU_SHADER_STAGE_VERTEX,	
-			},
-		},
-	};
-	gpu_create_bind_group_layout(in_gpu_device, &bind_group_layout_create_info, &out_debug_draw_context->bind_group_layout);
-
-	GpuBindGroupLayout* pipeline_bind_group_layouts[] = { &out_debug_draw_context->bind_group_layout };
-
-	GpuRenderPipelineCreateInfo render_pipeline_create_info = {
-		.vertex_shader = &vertex_shader,
-		.fragment_shader = &fragment_shader,
-		.num_bind_group_layouts = ARRAY_COUNT(pipeline_bind_group_layouts),
-		.bind_group_layouts = pipeline_bind_group_layouts,
-		.polygon_mode = GPU_POLYGON_MODE_LINE,
-		.depth_test_enabled = true,
-	};
-	gpu_create_render_pipeline(in_gpu_device, &render_pipeline_create_info, &out_debug_draw_context->render_pipelines[DEBUG_DRAW_TYPE_WIREFRAME]);
-	render_pipeline_create_info.polygon_mode = GPU_POLYGON_MODE_FILL;
-	gpu_create_render_pipeline(in_gpu_device, &render_pipeline_create_info, &out_debug_draw_context->render_pipelines[DEBUG_DRAW_TYPE_SOLID]);
-
-    gpu_destroy_shader(in_gpu_device, &vertex_shader);
-    gpu_destroy_shader(in_gpu_device, &fragment_shader);
+	gpu_create_bind_group_layout(in_gpu_device, &(GpuBindGroupLayoutCreateInfo){
+		.index = 1, .num_bindings = ARRAY_COUNT(bindings), .bindings = bindings,
+	}, &out_debug_draw_context->bind_group_layout);
 
 	const u32 swapchain_count = gpu_get_swapchain_count(in_gpu_device);
 	for (i32 i = 0; i < swapchain_count; ++i)
 	{
-		// uniform buffer create info
-		GpuBufferCreateInfo uniform_buffer_create_info = {
-			.usage = GPU_BUFFER_USAGE_STORAGE_BUFFER,
-			.is_cpu_visible = true,
-			.size = sizeof(DebugDrawUniformStruct),
-			.data = NULL,
-		};
-		GpuBuffer uniform_buffer;
-		gpu_create_buffer(in_gpu_device, &uniform_buffer_create_info, &uniform_buffer);
-
-		DebugDrawData new_draw_data = {
-			.uniform_buffer			= uniform_buffer,
-			.uniform_data			= gpu_map_buffer(in_gpu_device, &uniform_buffer),
-		};
+		DebugDrawData new_draw_data = {};
 
 		// Init draw type draw lists
 		FOR_EACH_DRAW_LIST_TYPE(draw_type_idx,
-			new_draw_data.draw_lists[draw_type_idx] = debug_draw_list_init(in_gpu_device, &out_debug_draw_context->bind_group_layout, &uniform_buffer);
+			new_draw_data.draw_lists[draw_type_idx] = debug_draw_list_init(in_gpu_device, &out_debug_draw_context->bind_group_layout);
 		);
 
 		sb_push(out_debug_draw_context->draw_data, new_draw_data);
@@ -253,7 +171,18 @@ void debug_draw_init(GpuDevice* in_gpu_device, DebugDrawContext* out_debug_draw_
 
 void debug_draw_shutdown(GpuDevice* in_gpu_device, DebugDrawContext* debug_draw_context)
 {
-	// FCS TODO: CLEANUP
+	for (i32 i = 0; i < sb_count(debug_draw_context->draw_data); ++i)
+	{
+		FOR_EACH_DRAW_LIST_TYPE(type,
+			DebugDrawList* list = &debug_draw_context->draw_data[i].draw_lists[type];
+			debug_draw_list_reset(list);
+			gpu_destroy_bind_group(in_gpu_device, &list->bind_group);
+			gpu_destroy_buffer(in_gpu_device, &list->vertex_buffer);
+			gpu_destroy_buffer(in_gpu_device, &list->index_buffer);
+		);
+	}
+	sb_free(debug_draw_context->draw_data);
+	gpu_destroy_bind_group_layout(in_gpu_device, &debug_draw_context->bind_group_layout);
 }
 
 DebugDrawData* debug_draw_get_current_draw_data(DebugDrawContext* debug_draw_context)
@@ -278,61 +207,22 @@ void debug_draw_begin_frame(DebugDrawContext* in_context, const i32 in_swapchain
 	);
 }
 
-void debug_draw_end_frame(DebugDrawContext* debug_draw_context, GpuDevice* in_gpu_device, const GpuMat4* view, const GpuMat4* projection)
+void debug_draw_end_frame(DebugDrawContext* debug_draw_context, GpuDevice* in_gpu_device)
 {
 	DebugDrawData* current_draw_data = debug_draw_get_current_draw_data(debug_draw_context);
-
-	DebugDrawUniformStruct* uniform_data = current_draw_data->uniform_data;
-	uniform_data->view = *view;
-	uniform_data->projection = *projection;
 
 	FOR_EACH_DRAW_LIST_TYPE(draw_type_idx,
 		debug_draw_list_write_buffers(&current_draw_data->draw_lists[draw_type_idx], in_gpu_device);
 	);
 }
 
-void debug_draw_record_commands(DebugDrawContext* debug_draw_context, DebugDrawRecordInfo* record_info)
+void debug_draw_record_list(DebugDrawList* list, GpuRenderPass* pass, GpuRenderPipeline* pipeline, GpuBindGroup* view)
 {
-	DebugDrawData* current_draw_data = debug_draw_get_current_draw_data(debug_draw_context);
-
-	GpuColorAttachmentDescriptor render_pass_color_attachments[] = {
-		{
-			.texture = record_info->color_texture, 
-			.clear_color = {0.392f, 0.584f, 0.929f, 0.f},
-			.load_action = GPU_LOAD_ACTION_LOAD,
-			.store_action = GPU_STORE_ACTION_STORE,
-		},
-	};
-
-	GpuDepthAttachmentDescriptor render_pass_depth_attachment = {
-		.texture = record_info->depth_texture,
-		.clear_depth = 1.0f,
-		.load_action = GPU_LOAD_ACTION_LOAD,
-		.store_action = GPU_STORE_ACTION_STORE,
-	};
-
-	GpuRenderPassCreateInfo render_pass_create_info = {
-		.num_color_attachments = ARRAY_COUNT(render_pass_color_attachments), 
-		.color_attachments = render_pass_color_attachments,
-		.depth_attachment = &render_pass_depth_attachment,
-		.command_buffer = record_info->command_buffer,
-	};
-	GpuRenderPass render_pass;
-	gpu_begin_render_pass(record_info->gpu_device, &render_pass_create_info, &render_pass);
-
-	FOR_EACH_DRAW_LIST_TYPE(draw_type_idx,
-		GpuRenderPipeline* render_pipeline = &debug_draw_context->render_pipelines[draw_type_idx];
-		DebugDrawList* draw_list = &current_draw_data->draw_lists[draw_type_idx];
-		const u32 draw_list_index_count = sb_count(draw_list->indices);
-		if (draw_list_index_count > 0)
-		{
-			gpu_render_pass_set_render_pipeline(&render_pass, render_pipeline);
-			gpu_render_pass_set_bind_group(&render_pass, render_pipeline, &draw_list->bind_group);
-			gpu_render_pass_draw(&render_pass, 0, draw_list_index_count);
-		}
-	);
-	
-	gpu_end_render_pass(&render_pass);
+	if (sb_count(list->indices) == 0) return;
+	gpu_render_pass_set_render_pipeline(pass, pipeline);
+	gpu_render_pass_set_bind_group(pass, pipeline, view);
+	gpu_render_pass_set_bind_group(pass, pipeline, &list->bind_group);
+	gpu_render_pass_draw(pass, 0, sb_count(list->indices));
 }
 
 typedef struct DebugDrawSphere
@@ -370,15 +260,6 @@ void debug_draw_sphere(DebugDrawContext* debug_draw_context, const DebugDrawSphe
 		const f32 latitude = (0.5f - v) * pi;
 		const f32 cos_lat = cosf(latitude);
 		const f32 sin_lat = sinf(latitude);
-		GpuVec4 color = debug_draw_sphere->color;
-		if (debug_draw_sphere->shade)
-		{
-			const f32 brightness = 0.25f + v * v;
-			color.x *= brightness;
-			color.y *= brightness;
-			color.z *= brightness;
-		}
-
 		for (i32 j = 0; j <= longitudes; ++j)
 		{
 			const f32 longitude = j * delta_longitude;
@@ -387,8 +268,8 @@ void debug_draw_sphere(DebugDrawContext* debug_draw_context, const DebugDrawSphe
 			const GpuVec3 position = gpu_vec3_add(center, gpu_vec3_scale(direction, radius));
 			const DebugDrawVertex vertex = {
 				.position = gpu_vec4_from_vec3(position, 1.0f),
-				.normal = gpu_vec4_from_vec3(gpu_mat3_mul_vec3(orientation_matrix, direction), 0.0f),
-				.color = color,
+				.normal = debug_draw_sphere->shade ? gpu_vec4_from_vec3(direction, 0) : (GpuVec4){0},
+				.color = debug_draw_sphere->color,
 			};
 			sb_push(draw_list->vertices, vertex);
 		}
@@ -495,22 +376,12 @@ void debug_draw_box(DebugDrawContext* debug_draw_context, const DebugDrawBox* de
 
     for (i32 face = 0; face < 6; ++face)
     {
-        GpuVec4 face_color = color;
-        if (debug_draw_box->shade)
-        {
-            const f32 nsum = face_normals[face].x + face_normals[face].y + face_normals[face].z;
-            const f32 brightness = 0.25f + 0.75f * fabsf(nsum) / 3.0f;
-            face_color.x *= brightness;
-            face_color.y *= brightness;
-            face_color.z *= brightness;
-        }
-
         for (i32 i = 0; i < 4; ++i)
         {
             DebugDrawVertex vertex = {0};
             vertex.position = gpu_vec4_from_vec3(world_corners[face_corner_indices[face][i]], 1);
-            vertex.normal = gpu_vec4_from_vec3(face_normals[face], 0);
-            vertex.color = face_color;
+            if (debug_draw_box->shade) vertex.normal = gpu_vec4_from_vec3(face_normals[face], 0);
+            vertex.color = color;
             sb_push(draw_list->vertices, vertex);
         }
 
@@ -557,7 +428,7 @@ void debug_draw_mesh(DebugDrawContext* debug_draw_context, const DebugDrawMesh* 
 		const f32 length = hypotf(hypotf(offset.x, offset.y), offset.z);
 		const GpuVec3 normal = length > 0.0f ? gpu_vec3_scale(offset, 1.0f / length) : offset;
 		vertex.position = gpu_vec4_from_vec3(gpu_vec3_add(center, offset), 1.0f);
-		vertex.normal = gpu_vec4_from_vec3(normal, 0.0f);
+		if (debug_draw_mesh->shade) vertex.normal = gpu_vec4_from_vec3(normal, 0.0f);
 		vertex.color = debug_draw_mesh->color;
 		sb_push(draw_list->vertices, vertex);	
 	}

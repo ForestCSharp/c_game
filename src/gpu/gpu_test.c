@@ -267,6 +267,8 @@ int main()
 	GpuBindGroupLayout* pipeline_bind_group_layouts[] = { &bind_group_layout };
 
 	GpuRenderPipelineCreateInfo render_pipeline_create_info = {
+		.num_color_attachments = 1,
+		.blend_enabled = true,
 		.vertex_shader = &gpu_vertex_shader,
 		.fragment_shader = &gpu_fragment_shader,
 		.num_bind_group_layouts = ARRAY_COUNT(pipeline_bind_group_layouts),

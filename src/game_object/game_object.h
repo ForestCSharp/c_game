@@ -138,6 +138,7 @@ typedef struct TransformComponent
 typedef struct StaticModelComponent
 {
 	StaticModel static_model;
+	bool disable_shadow_casting;
 } StaticModelComponent;
 
 typedef struct AnimatedModelComponent
@@ -147,6 +148,7 @@ typedef struct AnimatedModelComponent
 	GpuMat4* mapped_buffer_data;
 	real animation_rate;
 	real current_anim_time;
+	bool disable_shadow_casting;
 } AnimatedModelComponent;
 
 typedef struct ObjectRenderDataComponent
@@ -370,6 +372,7 @@ void game_object_render_data_setup(GameObjectManager* manager, GpuDevice* in_gpu
 		ObjectUniformStruct initial_uniform_data = {
 			.model = gpu_mat4(mat4_identity),
 			.is_skinned = animated_model_component != NULL,
+			.joint_offset = animated_model_component ? swapchain_idx * animated_model_component->animated_model.num_joints : 0,
 		};
 
 		// Create Uniform Buffer

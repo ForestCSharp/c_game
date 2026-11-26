@@ -152,7 +152,9 @@ void gpu_create_shader(GpuDevice* in_device, GpuShaderCreateInfo* in_create_info
 	const char* entry_point = "main0";
 
 	NSError* lib_error = nil;
-	id<MTLLibrary> library = [in_device->metal_device newLibraryWithSource:[NSString stringWithUTF8String:shader_source] options:nil error:&lib_error];
+	NSString* source = [[NSString alloc] initWithBytes:shader_source length:file_size encoding:NSUTF8StringEncoding];
+	id<MTLLibrary> library = [in_device->metal_device newLibraryWithSource:source options:nil error:&lib_error];
+	_OBJC_RELEASE(source);
 
 	if (lib_error)
 	{
@@ -324,26 +326,27 @@ MTLTriangleFillMode gpu_polygon_mode_to_mtl_triangle_fill_mode(GpuPolygonMode in
 	}
 }
 
-//FCS TODO: currently just assumes a single MTLPixelFormatBGRA8Unorm color attachment
+MTLPixelFormat gpu_format_to_mtl_format(GpuFormat in_format);
+
 void gpu_create_render_pipeline(GpuDevice* in_device, GpuRenderPipelineCreateInfo* in_create_info, GpuRenderPipeline* out_render_pipeline)
 {	
 	MTLRenderPipelineDescriptor *metal_render_pipeline_descriptor = [[MTLRenderPipelineDescriptor alloc] init];
 	assert(in_create_info->vertex_shader);
 	metal_render_pipeline_descriptor.vertexFunction = in_create_info->vertex_shader->metal_function;
-	assert(in_create_info->fragment_shader);
-	metal_render_pipeline_descriptor.fragmentFunction = in_create_info->fragment_shader->metal_function;
-
-	MTLRenderPipelineColorAttachmentDescriptor* color_attachment = metal_render_pipeline_descriptor.colorAttachments[0];
-	color_attachment.pixelFormat = MTLPixelFormatBGRA8Unorm;
-	color_attachment.blendingEnabled = YES;
-	// Color blending
-	color_attachment.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
-	color_attachment.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-	color_attachment.rgbBlendOperation = MTLBlendOperationAdd;
-	// Alpha blending 
-	color_attachment.sourceAlphaBlendFactor = MTLBlendFactorOne;
-	color_attachment.destinationAlphaBlendFactor = MTLBlendFactorZero;
-	color_attachment.alphaBlendOperation = MTLBlendOperationAdd;
+	if (in_create_info->fragment_shader)
+		metal_render_pipeline_descriptor.fragmentFunction = in_create_info->fragment_shader->metal_function;
+	assert(in_create_info->num_color_attachments <= GPU_MAX_COLOR_ATTACHMENTS);
+	for (u32 i = 0; i < in_create_info->num_color_attachments; ++i)
+	{
+		MTLRenderPipelineColorAttachmentDescriptor* color_attachment = metal_render_pipeline_descriptor.colorAttachments[i];
+		color_attachment.pixelFormat = in_create_info->color_formats
+			? gpu_format_to_mtl_format(in_create_info->color_formats[i]) : in_device->metal_layer.pixelFormat;
+		color_attachment.blendingEnabled = in_create_info->blend_enabled;
+		color_attachment.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+		color_attachment.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+		color_attachment.sourceAlphaBlendFactor = MTLBlendFactorOne;
+		color_attachment.destinationAlphaBlendFactor = MTLBlendFactorZero;
+	}
 
 	metal_render_pipeline_descriptor.depthAttachmentPixelFormat = in_create_info->depth_test_enabled ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid;
 
@@ -352,14 +355,23 @@ void gpu_create_render_pipeline(GpuDevice* in_device, GpuRenderPipelineCreateInf
 	metal_depth_stencil_desc.depthWriteEnabled = in_create_info->depth_test_enabled;
 	id<MTLDepthStencilState> metal_depth_stencil_state = [in_device->metal_device newDepthStencilStateWithDescriptor:metal_depth_stencil_desc];
 
+	NSError* pipeline_error = nil;
 	*out_render_pipeline = (GpuRenderPipeline){
-		.metal_render_pipeline_state = [in_device->metal_device newRenderPipelineStateWithDescriptor:metal_render_pipeline_descriptor error:nil],
+		.metal_render_pipeline_state = [in_device->metal_device newRenderPipelineStateWithDescriptor:metal_render_pipeline_descriptor error:&pipeline_error],
 		.metal_depth_stencil_state = metal_depth_stencil_state,
 		.metal_triangle_fill_mode = gpu_polygon_mode_to_mtl_triangle_fill_mode(in_create_info->polygon_mode),
 	};
 
+	if (pipeline_error) NSLog(@"Render pipeline: %@", pipeline_error);
+	assert(out_render_pipeline->metal_render_pipeline_state);
 	_OBJC_RELEASE(metal_depth_stencil_desc);
 	_OBJC_RELEASE(metal_render_pipeline_descriptor);
+}
+
+void gpu_destroy_render_pipeline(GpuDevice* device, GpuRenderPipeline* pipeline)
+{
+	_OBJC_RELEASE(pipeline->metal_render_pipeline_state);
+	_OBJC_RELEASE(pipeline->metal_depth_stencil_state);
 }
 
 //TODO: is_cpu_visible arg support
@@ -410,6 +422,7 @@ MTLPixelFormat gpu_format_to_mtl_format(GpuFormat in_format)
 	{
 		case GPU_FORMAT_RGBA8_UNORM: return MTLPixelFormatRGBA8Unorm;
 		case GPU_FORMAT_D32_SFLOAT: return MTLPixelFormatDepth32Float;
+		case GPU_FORMAT_RGBA32_SFLOAT: return MTLPixelFormatRGBA32Float;
 		default: 
 			printf("gpu_format_to_vk_format: Unimplemented Format\n");
 			exit(0);
@@ -450,7 +463,7 @@ MTLTextureUsage gpu_texture_usage_flags_to_mtl_texture_usage(GpuTextureUsageFlag
 
 	if (BIT_COMPARE(in_flags, GPU_TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT))
 	{
-		//
+		out_flags |= MTLTextureUsageRenderTarget;
 	}
 
 	return out_flags;
@@ -473,6 +486,8 @@ void gpu_create_texture(GpuDevice* in_device, const GpuTextureCreateInfo* in_cre
 	texture_descriptor.sampleCount = 1;
 	texture_descriptor.arrayLength = 1;
 	texture_descriptor.storageMode = in_create_info->is_cpu_visible ? MTLStorageModeShared : MTLStorageModeManaged;
+	if (!in_create_info->is_cpu_visible && (in_create_info->usage & (GPU_TEXTURE_USAGE_COLOR_ATTACHMENT | GPU_TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT)))
+		texture_descriptor.storageMode = MTLStorageModePrivate;
 	texture_descriptor.usage = gpu_texture_usage_flags_to_mtl_texture_usage(in_create_info->usage);
 	
 	out_texture->create_info = *in_create_info;
@@ -507,6 +522,16 @@ void gpu_write_texture(GpuDevice* in_device, const GpuTextureWriteInfo* in_uploa
 		//[cb commit];
 		//[cb waitUntilCompleted]; // or do async
 	}
+}
+
+GpuTextureExtent gpu_texture_extent(const GpuTexture* texture)
+{
+	return (GpuTextureExtent){(u32)texture->metal_texture.width, (u32)texture->metal_texture.height, (u32)texture->metal_texture.depth};
+}
+
+void gpu_prepare_texture_for_sampling(GpuCommandBuffer* commands, GpuTexture* texture)
+{
+	// Metal tracks render-target dependencies between encoders on this queue.
 }
 
 void gpu_destroy_texture(GpuDevice* in_device, GpuTexture* in_texture)
@@ -547,6 +572,7 @@ void gpu_create_sampler(GpuDevice* in_device, const GpuSamplerCreateInfo* in_cre
 {	
 	MTLSamplerDescriptor *metal_sampler_desc = [[MTLSamplerDescriptor alloc] init];
 	metal_sampler_desc.supportArgumentBuffers = YES;
+	if (in_create_info->compare_less_equal) metal_sampler_desc.compareFunction = MTLCompareFunctionLessEqual;
 	metal_sampler_desc.magFilter     = gpu_filter_to_mtl_filter(in_create_info->filters.mag);
 	metal_sampler_desc.minFilter     = gpu_filter_to_mtl_filter(in_create_info->filters.min);
 	metal_sampler_desc.mipFilter     = MTLSamplerMipFilterLinear;

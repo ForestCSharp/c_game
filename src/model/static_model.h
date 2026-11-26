@@ -93,6 +93,9 @@ bool static_model_load(const char* gltf_path, GpuDevice* in_gpu_device, StaticMo
 		{
 			Mat4 transform = compute_static_node_transform(current_node, out_model->gltf_asset.nodes, out_model->gltf_asset.num_nodes);
 
+			optional(Mat4) inverse = mat4_inverse(transform);
+			Mat4 normal_transform = inverse.is_set ? mat4_transpose(inverse.value) : transform;
+
 			// Flatten all primitives into a single vertex/index array pair
 			for (i32 prim_idx = 0; prim_idx < mesh->num_primitives; ++prim_idx)
 			{
@@ -130,7 +133,7 @@ bool static_model_load(const char* gltf_path, GpuDevice* in_gpu_device, StaticMo
 					memcpy(&raw_norm, normals_buffer, normals_byte_stride);
 					Vec4 normal = vec4_from_gpu(raw_norm);
 					normal.w = REAL_ZERO;
-					Vec4 transformed_norm = mat4_mul_vec4(transform, normal);
+					Vec4 transformed_norm = mat4_mul_vec4(normal_transform, normal);
 					transformed_norm.w = REAL_ZERO;
 					out_model->vertices[out_index].normal = gpu_vec4(transformed_norm);
 

@@ -97,6 +97,7 @@ typedef struct GpuSamplerCreateInfo
 	} address_modes;
 
     u32 max_anisotropy;
+	bool compare_less_equal;
 } GpuSamplerCreateInfo;
 
 typedef struct GpuTextureCreateInfo
@@ -193,6 +194,8 @@ typedef enum GpuPolygonMode
 	GPU_POLYGON_MODE_LINE	= 1,
 } GpuPolygonMode;
 
+enum { GPU_MAX_COLOR_ATTACHMENTS = 4 };
+
 typedef struct GpuRenderPipelineCreateInfo
 {
 	GpuShader* vertex_shader;
@@ -201,6 +204,9 @@ typedef struct GpuRenderPipelineCreateInfo
 	GpuBindGroupLayout** bind_group_layouts; 
 	GpuPolygonMode polygon_mode;
 	bool depth_test_enabled;
+	u32 num_color_attachments;
+	const GpuFormat* color_formats; // NULL selects the swapchain format
+	bool blend_enabled;
 } GpuRenderPipelineCreateInfo;
 typedef struct GpuRenderPipeline GpuRenderPipeline;
 
@@ -262,6 +268,8 @@ void gpu_destroy_bind_group_layout(GpuDevice* in_device, GpuBindGroupLayout* in_
 
 void gpu_create_render_pipeline(GpuDevice* in_device, GpuRenderPipelineCreateInfo* in_create_info, GpuRenderPipeline* out_render_pipeline);
 
+void gpu_destroy_render_pipeline(GpuDevice* device, GpuRenderPipeline* pipeline);
+
 void gpu_create_buffer(GpuDevice* in_device, const GpuBufferCreateInfo* in_create_info, GpuBuffer* out_buffer);
 void gpu_write_buffer(GpuDevice* in_device, const GpuBufferWriteInfo* in_write_info);
 void* gpu_map_buffer(GpuDevice* in_device, GpuBuffer* in_buffer);
@@ -269,6 +277,8 @@ void gpu_unmap_buffer(GpuDevice* in_device, GpuBuffer* in_buffer);
 void gpu_destroy_buffer(GpuDevice* in_device, GpuBuffer* in_buffer);
 
 void gpu_create_texture(GpuDevice* in_device, const GpuTextureCreateInfo* in_create_info, GpuTexture* out_texture);
+GpuTextureExtent gpu_texture_extent(const GpuTexture* texture);
+void gpu_prepare_texture_for_sampling(GpuCommandBuffer* commands, GpuTexture* texture);
 void gpu_write_texture(GpuDevice* in_device, const GpuTextureWriteInfo* in_upload_info);
 void gpu_destroy_texture(GpuDevice* in_device, GpuTexture* in_texture);
 

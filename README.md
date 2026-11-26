@@ -21,6 +21,9 @@ The engine includes:
 - macOS backend selection between Metal, Vulkan over MoltenVK, and a KosmicKrisp
   Vulkan path.
 - GLSL shader compilation to SPIR-V and Metal Shading Language outputs.
+- Deferred directional lighting for meshes and solid physics shapes, with four
+  camera-fitted shadow cascades. The G-buffer stores albedo, world-space normals,
+  and linear view depth. Wireframes and the GUI are drawn after lighting.
 - Static and animated glTF model loading.
 - Game object/component storage for transforms, models, render data, player
   controls, and cameras.
