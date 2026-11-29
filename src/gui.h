@@ -98,15 +98,6 @@ typedef struct GuiFont {
     TTFFont ttf_font;
 } GuiFont;
 
-typedef struct GuiContext
-{
-    GuiFrameState frame_state;
-    GuiFrameState prev_frame_state;
-    GuiDrawData draw_data; //FCS TODO: we need one of these per frame-in-flight...
-
-    GuiFont default_font;
-} GuiContext;
-
 typedef enum GuiClickState
 {
     GUI_RELEASED,
@@ -119,6 +110,7 @@ typedef enum GuiAlignment
 {
     GUI_ALIGN_LEFT,
     GUI_ALIGN_CENTER,
+    GUI_ALIGN_RIGHT,
 } GuiAlignment;
 
 typedef struct GuiButtonStyleArgs
@@ -130,13 +122,41 @@ typedef struct GuiButtonStyleArgs
     f32 text_padding;
 } GuiButtonStyleArgs;
 
-static const GuiButtonStyleArgs default_button_style = {
-    .released_color = {0.0, 0.0, 0.0, 0.75f},
-    .hovered_color = {0.4, 0.0, 0.0, 0.75f},
-    .held_color = {1.0, 0.0, 0.0, 1.0},
-    .text_alignment = GUI_ALIGN_CENTER,
-    .text_padding = 15.0f,
+typedef struct GuiStyle
+{
+    GuiButtonStyleArgs button;
+    GpuVec4 panel, text, muted_text, accent, track;
+    f32 text_size, detail_size;
+    f32 inset, gap, row_height, title_height, scrollbar_width;
+} GuiStyle;
+
+static const GuiStyle gui_default_style = {
+    .button = {
+        .released_color = {0.188f, 0.227f, 0.267f, 1},
+        .hovered_color = {0.263f, 0.314f, 0.357f, 1},
+        .held_color = {0.176f, 0.302f, 0.310f, 1},
+        .text_alignment = GUI_ALIGN_CENTER,
+        .text_padding = 8,
+    },
+    .panel = {0.125f, 0.149f, 0.176f, 0.96f},
+    .text = {0.925f, 0.945f, 0.957f, 1},
+    .muted_text = {0.690f, 0.745f, 0.784f, 1},
+    .accent = {0.388f, 0.784f, 0.706f, 1},
+    .track = {0.337f, 0.400f, 0.439f, 1},
+    .text_size = 16, .detail_size = 14,
+    .inset = 12, .gap = 4, .row_height = 36, .title_height = 32, .scrollbar_width = 4,
 };
+
+typedef struct GuiContext
+{
+    GuiFrameState frame_state;
+    GuiFrameState prev_frame_state;
+    GuiDrawData draw_data; //FCS TODO: we need one of these per frame-in-flight...
+
+    GuiStyle style;
+    f32* dragged_slider;
+    GuiFont default_font;
+} GuiContext;
 
 GpuVec4 gui_style_get_button_color(const GuiButtonStyleArgs* const in_style_args, const GuiClickState in_click_state)
 {
@@ -198,6 +218,7 @@ void gui_init(GuiContext* out_context)
 
     *out_context = (GuiContext){.frame_state = default_frame_state,
         .prev_frame_state = default_frame_state,
+        .style = gui_default_style,
         .draw_data = (GuiDrawData){
             .vertices = NULL,
             .indices = NULL,
@@ -227,6 +248,8 @@ void gui_begin_frame(GuiContext* const in_context, GuiFrameState frame_state)
     sb_free(in_context->prev_frame_state.open_windows);
     in_context->prev_frame_state = in_context->frame_state;
     in_context->frame_state = frame_state;
+
+    if (!in_context->prev_frame_state.mouse_buttons[0]) { in_context->dragged_slider = NULL; }
 
     // Clear old vertex + index buffer data
     // TODO: don't realloc these arrays each frame, need sb_reset that clears count but not capacity
@@ -340,6 +363,26 @@ void gui_draw_box_ex(GuiDrawData* const in_draw_data, const GuiRect* const in_re
 void gui_draw_box(GuiDrawData* const in_draw_data, const GuiRect* const in_rect, const GpuVec4* const in_color)
 {
     gui_draw_box_ex(in_draw_data, in_rect, in_color, NULL, GUI_DRAW_MODE_SOLID, 0);
+}
+
+// Layout uses window coordinates. Only drawing primitives need normalized positions.
+static GuiRect gui_rect(f32 x, f32 y, f32 width, f32 height)
+{
+    return (GuiRect){ .position = {x, y}, .size = {width, height} };
+}
+
+static GuiRect gui_inset_x(GuiRect rect, f32 inset)
+{
+    rect.position.x += inset;
+    rect.size.x -= 2 * inset;
+    return rect;
+}
+
+static void gui_fill_rect(GuiContext* context, GuiRect rect, GpuVec4 color)
+{
+    if (rect.size.x <= 0 || rect.size.y <= 0) { return; }
+    rect = gui_rect_scale(rect, gui_inverse_screen_size(context));
+    gui_draw_box(&context->draw_data, &rect, &color);
 }
 
 GpuVec2 recursive_bezier(const f32 t, const u32 num_points, const GpuVec2* in_points)
@@ -456,8 +499,8 @@ void gui_bezier(GuiContext* const in_context, const u32 num_points, GpuVec2* poi
     gui_draw_bezier(&in_context->draw_data, num_points, points, num_samples, color, width, gui_inverse_screen_size(in_context));
 }
 
-// TODO: Add GuiTextStyleArgs (replace GuiAlignment arg (GuiAlignment should live in style args))
-void gui_make_text(GuiContext* const in_context, const char* in_text, const GuiRect* const in_bounding_rect, GuiAlignment in_alignment)
+static void gui_draw_text(GuiContext* in_context, const char* in_text, const GuiRect* in_bounding_rect,
+    GuiAlignment in_alignment, f32 render_size, GpuVec4 text_color)
 {
     if (in_bounding_rect->size.x <= 0.0f)
     {
@@ -466,9 +509,8 @@ void gui_make_text(GuiContext* const in_context, const char* in_text, const GuiR
 
     const TTFFont* ttf = &in_context->default_font.ttf_font;
     // Glyphs are rendered from their outlines (Slug), so any size is exact
-    const f32 render_size = 18.0f; // TODO: style setting
     const f32 scale = ttf_scale_for_pixel_height(ttf, render_size); // Pixels per font unit
-    const size_t num_chars = strlen(in_text);
+    size_t num_chars = strlen(in_text);
 
     // Measure: total text width from per-glyph advances (scaled to render size).
     f32 text_width = 0.0f;
@@ -476,7 +518,13 @@ void gui_make_text(GuiContext* const in_context, const char* in_text, const GuiR
     {
         u16 advance = 0; i16 lsb = 0;
         ttf_get_glyph_hmetric(ttf, (u8)in_text[i], &advance, &lsb);
-        text_width += (f32)advance * scale;
+        const f32 next_width = text_width + (f32)advance * scale;
+        if (next_width > in_bounding_rect->size.x)
+        {
+            num_chars = i;
+            break;
+        }
+        text_width = next_width;
     }
 
     // Pen start (horizontal alignment).
@@ -488,6 +536,9 @@ void gui_make_text(GuiContext* const in_context, const char* in_text, const GuiR
             pen_x = (in_bounding_rect->position.x + in_bounding_rect->size.x * 0.5f) - text_width * 0.5f;
             break;
         }
+        case GUI_ALIGN_RIGHT:
+            pen_x = in_bounding_rect->position.x + in_bounding_rect->size.x - text_width;
+            break;
         case GUI_ALIGN_LEFT:
         default:
         {
@@ -539,12 +590,27 @@ void gui_make_text(GuiContext* const in_context, const char* in_text, const GuiR
                 .size = { width_units + 2.0f * dilation_units, -(height_units + 2.0f * dilation_units) },
             };
 
-            const GpuVec4 text_color = (GpuVec4){1, 1, 1, 1}; // TODO: arg
             gui_draw_box_ex(&in_context->draw_data, &box_rect, &text_color, &glyph_rect, GUI_DRAW_MODE_GLYPH, current_char);
         }
 
         pen_x += (f32)advance * scale;
     }
+}
+
+void gui_make_text(GuiContext* context, const char* label, const GuiRect* rect, GuiAlignment alignment)
+{
+    gui_draw_text(context, label, rect, alignment, context->style.text_size, context->style.text);
+}
+
+// Split the row so long labels cannot draw over their values in narrow windows.
+static void gui_label_value(GuiContext* context, GuiRect row, f32 value_width,
+    const char* label, const char* value, GpuVec4 label_color, GpuVec4 value_color, f32 font_size)
+{
+    const f32 width = fminf(row.size.x, value_width);
+    GuiRect value_rect = gui_rect(row.position.x + row.size.x - width, row.position.y, width, row.size.y);
+    row.size.x -= width + context->style.gap;
+    gui_draw_text(context, label, &row, GUI_ALIGN_LEFT, font_size, label_color);
+    gui_draw_text(context, value, &value_rect, GUI_ALIGN_RIGHT, font_size, value_color);
 }
 
 void gui_text(GuiContext* const in_context, const char* in_text, GpuVec2 position, GpuVec2 size, GuiAlignment alignment)
@@ -558,13 +624,14 @@ void gui_text(GuiContext* const in_context, const char* in_text, GpuVec2 positio
 }
 
 // Hit-Test with previous-frame geometry: fail if we intersect with a higher z-order window OR a higher z-order window
-// is moving/resizing FCS TODO: Make sure to handle is_expanded
+// is moving/resizing
 bool gui_hit_test(const GuiContext* const in_context, const GuiRect in_rect)
 {
     for (u32 i = 0; i < sb_count(in_context->prev_frame_state.open_windows); ++i)
     {
         const GuiWindow current_window = in_context->prev_frame_state.open_windows[i];
-        const GuiRect window_rect = current_window.window_rect;
+        GuiRect window_rect = current_window.window_rect;
+        if (!current_window.is_expanded) { window_rect.size.y = in_context->style.title_height; }
         const bool current_window_is_busy = current_window.is_moving || current_window.is_resizing || current_window.is_scrolling;
         if (in_rect.z_order < window_rect.z_order && (current_window_is_busy || gui_rect_intersects_point(window_rect, in_context->frame_state.mouse_pos)))
         {
@@ -599,21 +666,17 @@ GuiClickState gui_make_button(
     // Clicked: we were previously holding this button and have now released it
     bool button_clicked = cursor_currently_overlaps && !current_frame_state->mouse_buttons[0] && cursor_previously_overlapped && prev_frame_state->mouse_buttons[0];
 
-    // Draw held buttons as red for now
     const bool button_hovered = cursor_currently_overlaps;
 
-    GuiClickState out_click_state = !is_active ? GUI_RELEASED : button_clicked ? GUI_CLICKED : button_held ? GUI_HELD : button_hovered ? GUI_HOVERED : GUI_RELEASED;
+    GuiClickState out_click_state = (!is_active || in_context->dragged_slider) ? GUI_RELEASED : button_clicked ? GUI_CLICKED : button_held ? GUI_HELD : button_hovered ? GUI_HOVERED : GUI_RELEASED;
 
     if (in_style_args)
     {
         GpuVec4 button_color = gui_style_get_button_color(in_style_args, out_click_state);
 
-        const GuiRect normalized_draw_rect = gui_rect_scale(*in_draw_rect, gui_inverse_screen_size(in_context));
-        gui_draw_box(&in_context->draw_data, &normalized_draw_rect, &button_color);
+        gui_fill_rect(in_context, *in_draw_rect, button_color);
 
-        GuiRect text_rect = *in_draw_rect;
-        text_rect.position.x += in_style_args->text_padding;
-        text_rect.size.x -= (in_style_args->text_padding * 2.f);
+        GuiRect text_rect = gui_inset_x(*in_draw_rect, in_style_args->text_padding);
         gui_make_text(in_context, in_label, &text_rect, in_style_args->text_alignment);
     }
 
@@ -622,12 +685,22 @@ GuiClickState gui_make_button(
 
 GuiClickState gui_button(GuiContext* const in_context, const char* in_label, GpuVec2 in_position, const GpuVec2 in_size)
 {
-    const GpuVec2 current_mouse_pos = in_context->frame_state.mouse_pos;
     const GuiRect rect = {
         .position = in_position,
         .size = in_size,
     };
-    return gui_make_button(in_context, in_label, &rect, &rect, &default_button_style, true);
+    return gui_make_button(in_context, in_label, &rect, &rect, &in_context->style.button, true);
+}
+
+static GuiClickState gui_toggle(GuiContext* context, const char* label, bool* enabled, GuiRect rect, bool active)
+{
+    const GuiStyle* style = &context->style;
+    GuiClickState state = gui_make_button(context, "", &rect, &rect, &style->button, active);
+    if (state == GUI_CLICKED) { *enabled = !*enabled; }
+    GuiRect content = gui_inset_x(rect, style->inset);
+    gui_label_value(context, content, style->text_size * 2, label, *enabled ? "On" : "Off",
+        style->text, *enabled ? style->accent : style->muted_text, style->text_size);
+    return state;
 }
 
 static f32 gui_remap_clamped(f32 x, f32 lo, f32 hi, f32 out_lo, f32 out_hi)
@@ -640,47 +713,40 @@ static f32 gui_remap_clamped(f32 x, f32 lo, f32 hi, f32 out_lo, f32 out_hi)
 GuiClickState gui_make_slider_f32(GuiContext* const in_context, f32* const data_ptr, const GpuVec2 in_slider_bounds, const char* in_label, const GuiRect* const in_rect, const bool is_active)
 {
 
-    GuiButtonStyleArgs slider_button_style = default_button_style;
-    slider_button_style.held_color = default_button_style.hovered_color;
-
-    GuiClickState clicked_state = gui_make_button(in_context, "", in_rect, in_rect, &slider_button_style, is_active);
-    if (clicked_state == GUI_HELD)
+    const GuiStyle* style = &in_context->style;
+    GuiRect content = gui_inset_x(*in_rect, style->inset);
+    GuiClickState state = gui_make_button(in_context, "", in_rect, in_rect, NULL, is_active);
+    if (is_active && state == GUI_HOVERED && in_context->frame_state.mouse_buttons[0]
+        && !in_context->prev_frame_state.mouse_buttons[0])
     {
-        const f32 current_mouse_x = in_context->frame_state.mouse_pos.x;
-        const f32 new_value = gui_remap_clamped((current_mouse_x - in_rect->position.x) / in_rect->size.x, 0.0, 1.0, in_slider_bounds.x, in_slider_bounds.y);
-        *data_ptr = new_value;
+        in_context->dragged_slider = data_ptr;
     }
+    if (is_active && in_context->dragged_slider == data_ptr)
+    {
+        state = in_context->frame_state.mouse_buttons[0] ? GUI_HELD : GUI_CLICKED;
+        *data_ptr = gui_remap_clamped(in_context->frame_state.mouse_pos.x,
+            content.position.x, content.position.x + content.size.x, in_slider_bounds.x, in_slider_bounds.y);
+    }
+    gui_fill_rect(in_context, *in_rect, gui_style_get_button_color(&style->button, state));
 
-    const f32 current_percent = gui_remap_clamped(*data_ptr, in_slider_bounds.x, in_slider_bounds.y, 0.0, 1.0);
-    const f32 filled_width = in_rect->size.x * current_percent;
-    GuiRect normalized_filled_rect = gui_rect_scale(
-        (GuiRect){
-            .position = in_rect->position,
-            .size =
-                {
-                    .x = filled_width,
-                    .y = in_rect->size.y,
-                },
-        },
-        gui_inverse_screen_size(in_context));
+    char value[32];
+    snprintf(value, sizeof(value), "%.3f", *data_ptr);
+    GuiRect caption = content;
+    caption.size.y -= 11;
+    gui_label_value(in_context, caption, style->detail_size * 4, in_label, value,
+        style->text, style->text, style->detail_size);
 
-    const GuiButtonStyleArgs slider_filled_style = {
-        .released_color = default_button_style.hovered_color,
-        .hovered_color = gpu_vec4_lerp(0.5, default_button_style.hovered_color, default_button_style.held_color),
-        .held_color = default_button_style.held_color,
-    };
-
-    const GpuVec4 slider_filled_color = gui_style_get_button_color(&slider_filled_style, clicked_state);
-    gui_draw_box(&in_context->draw_data, &normalized_filled_rect, &slider_filled_color);
-
-    // Draw label and current value text
-    const char* format_string = "%s: %.3f";
-    int required_chars = snprintf(NULL, 0, format_string, in_label, *data_ptr);
-    char data_as_string[required_chars];
-    snprintf(data_as_string, required_chars, format_string, in_label, *data_ptr);
-    gui_make_text(in_context, data_as_string, in_rect, GUI_ALIGN_CENTER);
-
-    return clicked_state;
+    const f32 left = content.position.x;
+    const f32 right = left + content.size.x;
+    const f32 y = content.position.y + content.size.y - 8;
+    const bool bipolar = in_slider_bounds.x < 0 && in_slider_bounds.y > 0;
+    const f32 origin = bipolar ? gui_remap_clamped(0, in_slider_bounds.x, in_slider_bounds.y, left, right) : left;
+    const f32 thumb = gui_remap_clamped(*data_ptr, in_slider_bounds.x, in_slider_bounds.y, left, right);
+    gui_fill_rect(in_context, gui_rect(left, y - 1, content.size.x, 2), style->track);
+    gui_fill_rect(in_context, gui_rect(fminf(origin, thumb), y - 1, fabsf(thumb - origin), 2), style->accent);
+    if (bipolar) { gui_fill_rect(in_context, gui_rect(origin - 1, y - 3, 2, 6), style->muted_text); }
+    gui_fill_rect(in_context, gui_rect(thumb - 2, y - 4, 4, 8), style->accent);
+    return state;
 }
 
 GuiClickState gui_slider_f32(GuiContext* const in_context, f32* const data_ptr, const GpuVec2 in_slider_bounds, const char* in_label, const GpuVec2 in_position, const GpuVec2 in_size)
@@ -693,21 +759,10 @@ GuiClickState gui_slider_f32(GuiContext* const in_context, f32* const data_ptr, 
         true);
 }
 
-// TODO: GuiWindowStyleArgs //TODO: Style Struct
-static const f32 window_top_bar_height = 35.0f;
-static const f32 window_row_padding_y = 2.5f;
-static const f32 window_row_height = 35.0f;
-static const f32 min_window_width = 50.0f;
-static const f32 window_scrollbar_width = 20.0f;
-static const f32 window_scrollbar_height = 40.0f;
-static const GpuVec2 window_resize_control_size = {15.f, 15.f};
-static const GpuVec4 window_color = {.2, .2, .2, .9};
-static const bool window_allow_overscroll = false;
-
-static u32 gui_visible_row_count(f32 height)
+static u32 gui_visible_row_count(const GuiStyle* style, f32 height)
 {
-    const f32 available = fmaxf(0.0f, height - window_top_bar_height);
-    return (u32)(available / (window_row_height + window_row_padding_y));
+    const f32 available = fmaxf(0, height - style->title_height - 2 * style->inset + style->gap);
+    return (u32)(available / (style->row_height + style->gap));
 }
 
 // TODO: Window z-order ideas
@@ -719,6 +774,9 @@ void gui_window_begin(GuiContext* const in_context, GuiWindow* const in_window)
 {
     if (in_window->is_open)
     {
+        const GuiStyle* style = &in_context->style;
+        const u32 visible = gui_visible_row_count(style, in_window->window_rect.size.y);
+        in_window->scroll_amount = fminf(in_window->scroll_amount, fmaxf(0, (f32)in_window->num_controls - visible));
         in_window->num_controls = 0;
 
         GuiRect* const window_rect = &in_window->window_rect;
@@ -726,8 +784,7 @@ void gui_window_begin(GuiContext* const in_context, GuiWindow* const in_window)
         // Main window area
         if (in_window->is_expanded)
         {
-            const GuiRect normalized_window_rect = gui_rect_scale(*window_rect, gui_inverse_screen_size(in_context));
-            gui_draw_box(&in_context->draw_data, &normalized_window_rect, &window_color);
+            gui_fill_rect(in_context, *window_rect, style->panel);
         }
 
         // Top Bar
@@ -736,15 +793,15 @@ void gui_window_begin(GuiContext* const in_context, GuiWindow* const in_window)
             .size =
                 {
                     .x = window_rect->size.x,
-                    .y = window_top_bar_height,
+                    .y = style->title_height,
                 },
             .z_order = window_rect->z_order,
         };
 
-        GuiButtonStyleArgs top_bar_button_style = default_button_style;
-        top_bar_button_style.text_alignment = GUI_ALIGN_LEFT;
-
-        GuiClickState top_bar_click_state = gui_make_button(in_context, in_window->name, &top_bar_rect, &top_bar_rect, &top_bar_button_style, !in_window->is_resizing);
+        GuiButtonStyleArgs title_style = style->button;
+        title_style.text_alignment = GUI_ALIGN_LEFT;
+        title_style.text_padding = style->inset + 16;
+        GuiClickState top_bar_click_state = gui_make_button(in_context, in_window->name, &top_bar_rect, &top_bar_rect, &title_style, !in_window->is_resizing);
         if (top_bar_click_state == GUI_CLICKED)
         {
             if (in_window->is_moving)
@@ -756,6 +813,19 @@ void gui_window_begin(GuiContext* const in_context, GuiWindow* const in_window)
                 in_window->is_expanded = !in_window->is_expanded;
             }
         }
+
+        // A small disclosure triangle points toward the expanded content.
+        const f32 x = top_bar_rect.position.x + style->inset;
+        const f32 y = top_bar_rect.position.y + top_bar_rect.size.y * 0.5f;
+        const GpuVec2 inv = gui_inverse_screen_size(in_context);
+        const GpuVec2 tip = in_window->is_expanded ? gpu_vec2_new(x + 4, y + 3) : gpu_vec2_new(x + 7, y);
+        const GpuVec2 base = in_window->is_expanded ? gpu_vec2_new(x + 8, y - 3) : gpu_vec2_new(x, y + 4);
+        GuiVert vertices[3] = {
+            {.position = {x * inv.x, (y - (in_window->is_expanded ? 3 : 4)) * inv.y}, .color = style->muted_text},
+            {.position = {tip.x * inv.x, tip.y * inv.y}, .color = style->muted_text},
+            {.position = {base.x * inv.x, base.y * inv.y}, .color = style->muted_text},
+        };
+        gui_draw_tri(&in_context->draw_data, vertices);
 
         GpuVec2 mouse_pos = in_context->frame_state.mouse_pos;
         GpuVec2 prev_mouse_pos = in_context->prev_frame_state.mouse_pos;
@@ -777,46 +847,18 @@ void gui_window_begin(GuiContext* const in_context, GuiWindow* const in_window)
 
 // Attemps to allocate space for a new control in 'in_window'. If there is space, out_rect is written and true is
 // returned.
-bool gui_window_compute_control_rect(GuiWindow* const in_window, GuiRect* out_rect)
+static bool gui_window_compute_control_rect(const GuiStyle* style, GuiWindow* window, GuiRect* rect)
 {
-    bool out_success = false;
-    if (in_window->is_open && in_window->is_expanded)
-    {
-        // Store and increment control index
-        const u32 control_index = in_window->num_controls++;
+    if (!window->is_open || !window->is_expanded) { return false; }
+    const u32 index = window->num_controls++;
+    const u32 first = (u32)window->scroll_amount;
+    const u32 count = gui_visible_row_count(style, window->window_rect.size.y);
+    if (index < first || index - first >= count) { return false; }
 
-        // FCS TODO: Scrolling math
-        const u32 first_visible_index = (u32) in_window->scroll_amount;
-        const u32 max_visible_controls = gui_visible_row_count(in_window->window_rect.size.y);
-        const u32 last_visible_index = first_visible_index + max_visible_controls;
-
-        const GuiRect* const window_rect = &in_window->window_rect;
-        const GpuVec2 window_pos = window_rect->position;
-        const GpuVec2 window_size = window_rect->size;
-
-        // Need padding after first element as well, so add 1 to control index to account for that
-        f32 y_offset = window_pos.y + window_top_bar_height + ((window_row_height) * (f32) control_index) + (window_row_padding_y * (f32) (control_index + 1));
-        y_offset -= (window_row_height + window_row_padding_y) * first_visible_index;
-
-        if (control_index >= first_visible_index && control_index < last_visible_index)
-        {
-            *out_rect = (GuiRect){
-                .position =
-                    {
-                        .x = window_pos.x,
-                        .y = y_offset,
-                    },
-                .size =
-                    {
-                        .x = window_size.x,
-                        .y = window_row_height,
-                    },
-                .z_order = window_rect->z_order,
-            };
-            out_success = true;
-        }
-    }
-    return out_success;
+    *rect = gui_inset_x(window->window_rect, style->inset);
+    rect->position.y += style->title_height + style->inset + (index - first) * (style->row_height + style->gap);
+    rect->size.y = style->row_height;
+    return true;
 }
 
 GuiClickState gui_window_button(GuiContext* const in_context, GuiWindow* const in_window, const char* in_label)
@@ -825,13 +867,22 @@ GuiClickState gui_window_button(GuiContext* const in_context, GuiWindow* const i
     GuiClickState out_click_state = GUI_RELEASED;
 
     GuiRect button_rect;
-    if (gui_window_compute_control_rect(in_window, &button_rect))
+    if (gui_window_compute_control_rect(&in_context->style, in_window, &button_rect))
     {
 		const bool should_allow_input = !in_window->is_resizing && !in_window->is_scrolling;
-        out_click_state = gui_make_button(in_context, in_label, &button_rect, &button_rect, &default_button_style, should_allow_input);
+        out_click_state = gui_make_button(in_context, in_label, &button_rect, &button_rect, &in_context->style.button, should_allow_input);
     }
 
     return out_click_state;
+}
+
+static void gui_window_toggle(GuiContext* context, GuiWindow* window, const char* label, bool* enabled)
+{
+    GuiRect rect;
+    if (gui_window_compute_control_rect(&context->style, window, &rect))
+    {
+        gui_toggle(context, label, enabled, rect, !window->is_resizing && !window->is_scrolling);
+    }
 }
 
 GuiClickState gui_window_slider_f32(GuiContext* const in_context, GuiWindow* const in_window, f32* const data_ptr, const GpuVec2 in_slider_bounds, const char* in_label)
@@ -839,7 +890,7 @@ GuiClickState gui_window_slider_f32(GuiContext* const in_context, GuiWindow* con
     GuiClickState out_click_state = GUI_RELEASED;
 
     GuiRect button_rect;
-    if (gui_window_compute_control_rect(in_window, &button_rect))
+    if (gui_window_compute_control_rect(&in_context->style, in_window, &button_rect))
     {
 		const bool should_allow_input = !in_window->is_resizing && !in_window->is_scrolling;
         out_click_state = gui_make_slider_f32(in_context, data_ptr, in_slider_bounds, in_label, &button_rect, should_allow_input);
@@ -864,49 +915,40 @@ void gui_window_end(GuiContext* const in_context, GuiWindow* const in_window)
             GpuVec2 prev_mouse_pos = in_context->prev_frame_state.mouse_pos;
             GpuVec2 mouse_delta = gpu_vec2_sub(mouse_pos, prev_mouse_pos);
 
-            const f32 scroll_area_length = window_rect->size.y - window_top_bar_height - window_resize_control_size.y;
-            const bool has_space_for_scrollbar = scroll_area_length > window_scrollbar_height;
-            if (has_space_for_scrollbar)
-            { // Scrollbar FCS TODO: only draw if we need to be able to scroll
-
-                // TODO: option to allow overscrolling
-                const u32 max_visible_controls = gui_visible_row_count(window_rect->size.y);
-                const f32 max_scroll_amount = (f32) MAX(0, (i32)in_window->num_controls - (window_allow_overscroll ? 1 : (i32)max_visible_controls));
-                in_window->scroll_amount = CLAMP(in_window->scroll_amount, 0.0, max_scroll_amount);
-
-                const f32 scrollbar_x = window_rect->position.x + window_rect->size.x - window_scrollbar_width;
-                const f32 scrollbar_y_min = window_rect->position.y + window_top_bar_height;
-                const f32 scrollbar_y_max = window_rect->position.y + window_rect->size.y - window_scrollbar_height - window_resize_control_size.y;
-                const f32 scrollbar_y = gui_remap_clamped(in_window->scroll_amount, 0.0, max_scroll_amount, scrollbar_y_min, scrollbar_y_max);
-
-                const GuiRect scrollbar_draw_rect = {
-                    .position =
-                        {
-                            .x = scrollbar_x,
-                            .y = scrollbar_y,
-                        },
-                    .size =
-                        {
-                            .x = window_scrollbar_width,
-                            .y = window_scrollbar_height,
-                        },
-                    .z_order = window_rect->z_order,
-                };
-
-                GuiRect hit_rect = in_window->is_scrolling ? gui_make_fullscreen_rect(in_context, window_rect->z_order) : scrollbar_draw_rect;
-                GuiClickState scrollbar_click_state = gui_make_button(in_context, "", &scrollbar_draw_rect, &hit_rect, &default_button_style, true);
-                in_window->is_scrolling = scrollbar_click_state == GUI_HELD;
+            const GuiStyle* style = &in_context->style;
+            const u32 visible = gui_visible_row_count(style, window_rect->size.y);
+            const f32 max_scroll = fmaxf(0, (f32)in_window->num_controls - visible);
+            in_window->scroll_amount = CLAMP(in_window->scroll_amount, 0, max_scroll);
+            if (max_scroll > 0 && visible > 0)
+            {
+                // The thumb lives inside the right inset, with the full gutter available for grabbing it.
+                const f32 top = window_rect->position.y + style->title_height + style->inset;
+                const f32 height = window_rect->size.y - style->title_height - 2 * style->inset;
+                const f32 thumb_height = fmaxf(style->inset, height * visible / in_window->num_controls);
+                const f32 travel = height - thumb_height;
+                const f32 offset = travel * in_window->scroll_amount / max_scroll;
+                GuiRect gutter = gui_rect(window_rect->position.x + window_rect->size.x - style->inset,
+                    top + offset, style->inset, thumb_height);
+                gutter.z_order = window_rect->z_order;
+                GuiRect hit = in_window->is_scrolling ? gui_make_fullscreen_rect(in_context, gutter.z_order) : gutter;
+                GuiClickState state = gui_make_button(in_context, "", &gutter, &hit, NULL, !in_window->is_resizing);
+                in_window->is_scrolling = state == GUI_HELD;
                 if (in_window->is_scrolling)
                 {
-                    // Compute dragged amount in window-space, and use that to recompute scroll_amount
-                    const f32 new_scrollbar_y = scrollbar_draw_rect.position.y + mouse_delta.y;
-                    in_window->scroll_amount = gui_remap_clamped(new_scrollbar_y, scrollbar_y_min, scrollbar_y_max, 0.0, max_scroll_amount);
+                    in_window->scroll_amount = gui_remap_clamped(offset + mouse_delta.y, 0, travel, 0, max_scroll);
                 }
+                GuiRect thumb = gui_inset_x(gutter, (style->inset - style->scrollbar_width) * 0.5f);
+                gui_fill_rect(in_context, thumb, state == GUI_RELEASED ? style->track : style->muted_text);
+            }
+            else
+            {
+                in_window->is_scrolling = false;
             }
 
             // Resize Control (bottom right)
             if (in_window->is_resizable)
             {
+                const GpuVec2 window_resize_control_size = gpu_vec2_new(style->inset, style->inset);
                 const GpuVec2 resize_control_position = gpu_vec2_sub(gpu_vec2_add(window_rect->position, window_rect->size), window_resize_control_size);
 
                 const GuiRect resize_control_rect = {
@@ -915,15 +957,18 @@ void gui_window_end(GuiContext* const in_context, GuiWindow* const in_window)
                     .z_order = window_rect->z_order,
                 };
 
-                in_window->is_resizing = gui_make_button(in_context, "", &resize_control_rect, &resize_control_rect, &default_button_style, !in_window->is_moving) == GUI_HELD;
+                GuiClickState state = gui_make_button(in_context, "", &resize_control_rect, &resize_control_rect, NULL, !in_window->is_moving);
+                in_window->is_resizing = state == GUI_HELD;
+                const GpuVec4 grip_color = state == GUI_RELEASED ? style->track : style->muted_text;
+                const f32 x = resize_control_position.x + style->inset - 4;
+                const f32 y = resize_control_position.y + style->inset - 4;
+                gui_fill_rect(in_context, gui_rect(x - 5, y, 7, 2), grip_color);
+                gui_fill_rect(in_context, gui_rect(x, y - 5, 2, 5), grip_color);
                 if (in_window->is_resizing)
                 {
                     window_rect->size = gpu_vec2_add(window_rect->size, mouse_delta);
-                    window_rect->size.x = MAX(min_window_width, window_rect->size.x);
-                    window_rect->size.y = MAX(window_resize_control_size.y, window_rect->size.y);
-
-                    f32 minimum_window_height = window_top_bar_height + window_resize_control_size.y;
-                    window_rect->size.y = MAX(minimum_window_height, window_rect->size.y);
+                    window_rect->size.x = fmaxf(120, window_rect->size.x);
+                    window_rect->size.y = fmaxf(style->title_height + style->row_height + 2 * style->inset, window_rect->size.y);
                 }
             }
         }
@@ -931,7 +976,5 @@ void gui_window_end(GuiContext* const in_context, GuiWindow* const in_window)
         // TODO: Copy contents of our window to in_context vert/indices arrays
     }
 }
-
-// TODO: Fix disappearing scrollbar bug (if you resize y too small)
 
 // TODO: "active window" bring to front

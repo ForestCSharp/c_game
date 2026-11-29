@@ -604,6 +604,40 @@ static void spawn_platform_demo(GameObjectManager* manager, Vec3 start)
 	});
 }
 
+static bool draw_performance_panel(GuiContext* gui, f64 average_fps, f64 animation_ms, GpuVec2 position, f32 width)
+{
+	const GuiStyle* style = &gui->style;
+	const f32 row_height = style->detail_size + 8;
+	char fps[24], animation[32], allocated[64], process[64];
+	const i64 allocated_bytes = get_allocated_memory();
+	const i64 process_bytes = app_get_memory_usage();
+	snprintf(fps, sizeof(fps), "%.1f", average_fps);
+	snprintf(animation, sizeof(animation), "%.6f ms", animation_ms);
+	snprintf(allocated, sizeof(allocated), "%" PRId64 " B (%.2f MiB)", allocated_bytes, (f64)allocated_bytes / 1048576.0);
+	snprintf(process, sizeof(process), "%" PRId64 " B (%.2f MiB)", process_bytes, (f64)process_bytes / 1048576.0);
+
+	const struct { const char* label; const char* value; } metrics[] = {
+		{"FPS", fps}, {"Anim update", animation}, {"Allocator", allocated}, {"Process", process},
+		{"Precision", USE_FIXED_PRECISION ? "Fixed point" : "Floating point"},
+	};
+	GuiRect panel = gui_rect(position.x, position.y, width, 2 * style->inset + ARRAY_COUNT(metrics) * row_height);
+	gui_fill_rect(gui, panel, style->panel);
+	GuiRect row = gui_inset_x(panel, style->inset);
+	row.position.y += style->inset;
+	row.size.y = row_height;
+
+	// Keep the FPS row clickable while giving the reset action an explicit label.
+	GuiRect reset_button = gui_rect(row.position.x + 32, row.position.y, 64, row_height - 2);
+	const bool reset = gui_make_button(gui, "Reset", &reset_button, &row, &style->button, true) == GUI_CLICKED;
+	for (u32 i = 0; i < ARRAY_COUNT(metrics); ++i)
+	{
+		gui_label_value(gui, row, row.size.x * 0.68f, metrics[i].label, metrics[i].value,
+			style->muted_text, style->text, style->detail_size);
+		row.position.y += row_height;
+	}
+	return reset;
+}
+
 int main()
 {
 	// Init multithreaded task system
@@ -1268,21 +1302,29 @@ int main()
 		const bool reset_key_down = window_input_pressed(&window, 'R');
 		bool reset_simulation = reset_key_down && !reset_key_was_down;
 		reset_key_was_down = reset_key_down;
-		if (show_mouse && gui_button(&gui_context, "Reset simulation (R)", gpu_vec2_new(15, 50), gpu_vec2_new(270, 50)) == GUI_CLICKED)
+		const GuiStyle* style = &gui_context.style;
+		const f32 controls_width = 248;
+		const f32 controls_height = 2 * style->inset + 4 * style->row_height + 3 * style->gap;
+		if (show_mouse)
 		{
-			reset_simulation = true;
-		}
+			GuiRect panel = gui_rect(style->inset, style->inset, controls_width, controls_height);
+			gui_fill_rect(&gui_context, panel, style->panel);
+			GuiRect row = gui_inset_x(panel, style->inset);
+			row.position.y += style->inset;
+			row.size.y = style->row_height;
+			const f32 stride = row.size.y + style->gap;
 
-		const char* impact_label = physics_scene->recheck_impacts ? "Impact rechecks: on" : "Impact rechecks: off";
-		if (show_mouse && gui_button(&gui_context, impact_label, gpu_vec2_new(15, 100), gpu_vec2_new(270, 50)) == GUI_CLICKED)
-		{
-			physics_scene->recheck_impacts = !physics_scene->recheck_impacts;
-		}
-
-		const char* cascade_label = renderer.cascades_enabled ? "Shadow cascades: on" : "Shadow cascades: off";
-		if (show_mouse && gui_button(&gui_context, cascade_label, gpu_vec2_new(15, 150), gpu_vec2_new(270, 50)) == GUI_CLICKED)
-		{
-			renderer.cascades_enabled = !renderer.cascades_enabled;
+			static f32 demo_value = 0.25f;
+			gui_slider_f32(&gui_context, &demo_value, gpu_vec2_new(0, 2), "Test slider", row.position, row.size);
+			row.position.y += stride;
+			if (gui_button(&gui_context, "Reset simulation (R)", row.position, row.size) == GUI_CLICKED)
+			{
+				reset_simulation = true;
+			}
+			row.position.y += stride;
+			gui_toggle(&gui_context, "Impact rechecks", &physics_scene->recheck_impacts, row, true);
+			row.position.y += stride;
+			gui_toggle(&gui_context, "Shadow cascades", &renderer.cascades_enabled, row, true);
 		}
 
 		if (!show_mouse) 
@@ -1410,153 +1452,36 @@ int main()
 		// GUI
 		if (show_mouse)
 		{
-			static f32 f = 0.25f;
-			gui_slider_f32(&gui_context, &f, gpu_vec2_new(0, 2), "My Slider", gpu_vec2_new(15, 0), gpu_vec2_new(270, 50));
-
-			f32 top_right_ui_position_y = 5;
-
-			{ // Rolling FPS, resets on click
-				const f64 elapsed_seconds = time_seconds(accumulated_ticks);
-				const f64 average_fps = elapsed_seconds > 0.0 ? frames_rendered / elapsed_seconds : 0.0;
-
-				char buffer[128];
-				snprintf(buffer, sizeof(buffer), "FPS: %.1f", round(average_fps));
-				const f32 horizontal_padding = 5;
-				const f32 fps_button_size = 155;
-				if (
-					gui_button(
-						&gui_context,
-						buffer, 
-						gpu_vec2_new(window_width - fps_button_size - horizontal_padding, top_right_ui_position_y),
-						gpu_vec2_new(fps_button_size, 30)) == GUI_CLICKED
-					)
-				{
-					accumulated_ticks = 0;
-					frames_rendered = 0;
-				}
-			}
-
-			top_right_ui_position_y += 35;
-
-			{ // Print Anim Update Time on Screen
-				char buffer[256];
-				snprintf(buffer, sizeof(buffer), "Anim Update Time: %.6f ms", anim_update_time_ms);
-				const f32 horizontal_padding = 5;
-				const f32 button_size = 400;
-				gui_button(
-					&gui_context, 
-					buffer, 
-					gpu_vec2_new(window_width - button_size - horizontal_padding, top_right_ui_position_y),
-					gpu_vec2_new(button_size, 30)
-				);
-			}
-
-			top_right_ui_position_y += 35;
-
-			{ // Allocator Memory Usage (memory allocated with the functions/macros in the memory/ directory)
-				const i64 allocated_memory = get_allocated_memory();
-				char buffer[512];
-				snprintf(buffer, sizeof(buffer), "Alloc Mem Usage: %" PRId64 " (%.2f MiB)", allocated_memory, (f64)allocated_memory / 1048576.0);
-
-				const f32 horizontal_padding = 5;
-				const f32 button_size = 400;
-				gui_button(
-					&gui_context, 
-					buffer, 
-					gpu_vec2_new(window_width - button_size - horizontal_padding, top_right_ui_position_y),
-					gpu_vec2_new(button_size, 30)
-				);
-			}
-
-			top_right_ui_position_y += 35;
-
-			{ // Total Memory Usage (memory usage as reported by the os for this process)
-				const i64 total_memory = app_get_memory_usage();
-				char buffer[512];
-				snprintf(buffer, sizeof(buffer), "Total Mem Usage: %" PRId64 " (%.2f MiB)", total_memory, (f64)total_memory / 1048576.0);
-
-				const f32 horizontal_padding = 5;
-				const f32 button_size = 400;
-				gui_button(
-					&gui_context, 
-					buffer, 
-					gpu_vec2_new(window_width - button_size - horizontal_padding, top_right_ui_position_y),
-					gpu_vec2_new(button_size, 30)
-				);
-			}
-
-			top_right_ui_position_y += 35;
-
+			const f64 elapsed_seconds = time_seconds(accumulated_ticks);
+			const f64 average_fps = elapsed_seconds > 0 ? frames_rendered / elapsed_seconds : 0;
+			const f32 panel_width = fminf(348, window_width - 2 * style->inset);
+			GpuVec2 panel_pos = gpu_vec2_new(window_width - panel_width - style->inset, style->inset);
+			if (panel_pos.x < controls_width + 2 * style->inset)
 			{
-				const char* mode_label = USE_FIXED_PRECISION ? "fixed-precision mode" : "floating-point mode";
-				const f32 horizontal_padding = 5;
-				const f32 button_size = 400;
-				gui_button(
-					&gui_context,
-					mode_label,
-					gpu_vec2_new(window_width - button_size - horizontal_padding, top_right_ui_position_y),
-					gpu_vec2_new(button_size, 30)
-				);
+				panel_pos.y += controls_height + style->gap;
+			}
+			if (draw_performance_panel(&gui_context, average_fps, anim_update_time_ms, panel_pos, panel_width))
+			{
+				accumulated_ticks = 0;
+				frames_rendered = 0;
 			}
 
 			static GuiWindow gui_window_1 = {
-				.name = "Window 1",
-				.window_rect =
-				{
-					.position =
-					{
-						.x = 15,
-						.y = 250,
-					},
-					.size =
-					{
-						.x = 400,
-						.y = 400,
-					},
-					.z_order = 1,
-				},
-				.is_expanded = true,
-				.is_open = true,
-				.is_resizable = true,
-				.is_movable = true,
+				.name = "UI controls",
+				.window_rect = {.position = {12, 204}, .size = {248, 292}, .z_order = 1},
+				.is_expanded = true, .is_open = true, .is_resizable = true, .is_movable = true,
 			};
-
 			static GuiWindow gui_window_2 = {
-				.name = "Window 2",
-				.window_rect =
-				{
-					.position =
-					{
-						.x = 430,
-						.y = 250,
-					},
-					.size =
-					{
-						.x = 400,
-						.y = 400,
-					},
-					.z_order = 2,
-				},
-				.is_expanded = true,
-				.is_open = false,
-				.is_resizable = true,
-				.is_movable = true,
+				.name = "Window options",
+				.window_rect = {.position = {272, 204}, .size = {248, 132}, .z_order = 2},
+				.is_expanded = true, .is_open = false, .is_resizable = true, .is_movable = true,
 			};
 
 			gui_window_begin(&gui_context, &gui_window_1);
-			if (gui_window_button(&gui_context, &gui_window_1, gui_window_2.is_open ? "Hide Window 2" : "Show Window 2") ==
-				GUI_CLICKED)
-			{
-				gui_window_2.is_open = !gui_window_2.is_open;
-			}
-
+			gui_window_toggle(&gui_context, &gui_window_1, "Window options", &gui_window_2.is_open);
 			static bool show_bezier = false;
-			if (gui_window_button(&gui_context, &gui_window_1, show_bezier ? "Hide Bezier" : "Show Bezier") == GUI_CLICKED)
-			{
-				show_bezier = !show_bezier;
-			}
-
-			gui_window_slider_f32(&gui_context, &gui_window_1, &global_animation_rate, gpu_vec2_new(-5, 5), "Anim Rate");
+			gui_window_toggle(&gui_context, &gui_window_1, "Bezier curve", &show_bezier);
+			gui_window_slider_f32(&gui_context, &gui_window_1, &global_animation_rate, gpu_vec2_new(-5, 5), "Animation rate");
 
 			for (u32 i = 0; i < 12; ++i)
 			{
@@ -1570,14 +1495,8 @@ int main()
 			gui_window_end(&gui_context, &gui_window_1);
 
 			gui_window_begin(&gui_context, &gui_window_2);
-			if (gui_window_button(&gui_context, &gui_window_2, "Toggle Movable") == GUI_CLICKED)
-			{
-				gui_window_2.is_movable = !gui_window_2.is_movable;
-			}
-			if (gui_window_button(&gui_context, &gui_window_2, "Toggle Resizable") == GUI_CLICKED)
-			{
-				gui_window_2.is_resizable = !gui_window_2.is_resizable;
-			}
+			gui_window_toggle(&gui_context, &gui_window_2, "Movable", &gui_window_2.is_movable);
+			gui_window_toggle(&gui_context, &gui_window_2, "Resizable", &gui_window_2.is_resizable);
 			gui_window_end(&gui_context, &gui_window_2);
 
 			if (show_bezier)
