@@ -82,6 +82,9 @@ typedef struct AnimatedModel
 
 	size_t joints_buffer_size;
 	GpuBuffer inverse_bind_matrices_buffer;
+
+	Vec3 bounds_min;
+	Vec3 bounds_max;
 } AnimatedModel;
 
 typedef struct NodeAnimData 
@@ -519,6 +522,29 @@ bool animated_model_load(const char* gltf_path, GpuDevice* in_gpu_device, Animat
 		}	
 
 		//FCS TODO: Free up or store SourceAnimation data...
+    }
+
+    // Compute local-space AABB for editor picking and selection bounds
+    if (out_model->num_vertices > 0)
+    {
+        Vec3 bmin = vec3_from_gpu((GpuVec3){
+            out_model->static_vertices[0].position.x,
+            out_model->static_vertices[0].position.y,
+            out_model->static_vertices[0].position.z,
+        });
+        Vec3 bmax = bmin;
+        for (i32 i = 1; i < out_model->num_vertices; ++i)
+        {
+            const Vec3 p = vec3_from_gpu((GpuVec3){
+                out_model->static_vertices[i].position.x,
+                out_model->static_vertices[i].position.y,
+                out_model->static_vertices[i].position.z,
+            });
+            bmin.x = real_min(bmin.x, p.x); bmin.y = real_min(bmin.y, p.y); bmin.z = real_min(bmin.z, p.z);
+            bmax.x = real_max(bmax.x, p.x); bmax.y = real_max(bmax.y, p.y); bmax.z = real_max(bmax.z, p.z);
+        }
+        out_model->bounds_min = bmin;
+        out_model->bounds_max = bmax;
     }
 
     // GPU Data Setup

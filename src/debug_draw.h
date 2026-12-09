@@ -11,6 +11,7 @@ typedef enum DebugDrawType
 {
 	DEBUG_DRAW_TYPE_WIREFRAME,
 	DEBUG_DRAW_TYPE_SOLID,
+	DEBUG_DRAW_TYPE_OVERLAY,
 	_DEBUG_DRAW_TYPE_COUNT,
 } DebugDrawType;
 
@@ -437,6 +438,194 @@ void debug_draw_mesh(DebugDrawContext* debug_draw_context, const DebugDrawMesh* 
 	{	
         sb_push(draw_list->indices, index_offset + debug_draw_mesh->indices[i]);
 	}
+}
 
-	
+static void debug_draw_ortho_basis(GpuVec3 axis, GpuVec3* out_u, GpuVec3* out_v)
+{
+	const GpuVec3 ref = fabsf(axis.y) < 0.9f ? (GpuVec3){0, 1, 0} : (GpuVec3){1, 0, 0};
+	// u = normalize(cross(ref, axis))
+	GpuVec3 u = {
+		ref.y * axis.z - ref.z * axis.y,
+		ref.z * axis.x - ref.x * axis.z,
+		ref.x * axis.y - ref.y * axis.x,
+	};
+	const f32 u_len = hypotf(hypotf(u.x, u.y), u.z);
+	if (u_len > 1e-6f) { u = gpu_vec3_scale(u, 1.0f / u_len); }
+	const GpuVec3 v = {
+		axis.y * u.z - axis.z * u.y,
+		axis.z * u.x - axis.x * u.z,
+		axis.x * u.y - axis.y * u.x,
+	};
+	*out_u = u;
+	*out_v = v;
+}
+
+static void debug_draw_cylinder(DebugDrawContext* ctx, Vec3 start, Vec3 end, real radius,
+	i32 segments, GpuVec4 color, DebugDrawType draw_type)
+{
+	DebugDrawList* draw_list = debug_draw_get_current_draw_list(ctx, draw_type);
+	const GpuVec3 p0 = gpu_vec3(start);
+	const GpuVec3 p1 = gpu_vec3(end);
+	const GpuVec3 diff = gpu_vec3(vec3_sub(end, start));
+	const f32 len = hypotf(hypotf(diff.x, diff.y), diff.z);
+	if (len <= 1e-6f) { return; }
+
+	const GpuVec3 axis = gpu_vec3_scale(diff, 1.0f / len);
+	GpuVec3 u, v;
+	debug_draw_ortho_basis(axis, &u, &v);
+
+	const f32 r = real_to_f32(radius);
+	const i32 segs = MAX(6, segments);
+	const f32 two_pi = 6.28318530717958647692f;
+	const u32 base_idx = sb_count(draw_list->vertices);
+
+	for (i32 i = 0; i <= segs; ++i)
+	{
+		const f32 angle = (f32)i * two_pi / (f32)segs;
+		const f32 c = cosf(angle);
+		const f32 s = sinf(angle);
+		const GpuVec3 n = gpu_vec3_add(gpu_vec3_scale(u, c), gpu_vec3_scale(v, s));
+		const GpuVec3 off = gpu_vec3_scale(n, r);
+
+		sb_push(draw_list->vertices, ((DebugDrawVertex){
+			.position = gpu_vec4_from_vec3(gpu_vec3_add(p0, off), 1.0f),
+			.normal = gpu_vec4_from_vec3(n, 0.0f),
+			.color = color,
+		}));
+		sb_push(draw_list->vertices, ((DebugDrawVertex){
+			.position = gpu_vec4_from_vec3(gpu_vec3_add(p1, off), 1.0f),
+			.normal = gpu_vec4_from_vec3(n, 0.0f),
+			.color = color,
+		}));
+	}
+
+	for (i32 i = 0; i < segs; ++i)
+	{
+		const u32 a = base_idx + (u32)(i * 2);
+		const u32 b = a + 1;
+		const u32 c = a + 2;
+		const u32 d = a + 3;
+		sb_push(draw_list->indices, a);
+		sb_push(draw_list->indices, c);
+		sb_push(draw_list->indices, b);
+		sb_push(draw_list->indices, b);
+		sb_push(draw_list->indices, c);
+		sb_push(draw_list->indices, d);
+	}
+}
+
+static void debug_draw_cone(DebugDrawContext* ctx, Vec3 base, Vec3 tip, real radius,
+	i32 segments, GpuVec4 color, DebugDrawType draw_type)
+{
+	DebugDrawList* draw_list = debug_draw_get_current_draw_list(ctx, draw_type);
+	const GpuVec3 p0 = gpu_vec3(base);
+	const GpuVec3 p1 = gpu_vec3(tip);
+	const GpuVec3 diff = gpu_vec3(vec3_sub(tip, base));
+	const f32 len = hypotf(hypotf(diff.x, diff.y), diff.z);
+	if (len <= 1e-6f) { return; }
+
+	const GpuVec3 axis = gpu_vec3_scale(diff, 1.0f / len);
+	GpuVec3 u, v;
+	debug_draw_ortho_basis(axis, &u, &v);
+
+	const f32 r = real_to_f32(radius);
+	const i32 segs = MAX(6, segments);
+	const f32 two_pi = 6.28318530717958647692f;
+	const u32 tip_idx = sb_count(draw_list->vertices);
+	sb_push(draw_list->vertices, ((DebugDrawVertex){
+		.position = gpu_vec4_from_vec3(p1, 1.0f),
+		.normal = gpu_vec4_from_vec3(axis, 0.0f),
+		.color = color,
+	}));
+	const u32 base_center_idx = sb_count(draw_list->vertices);
+	sb_push(draw_list->vertices, ((DebugDrawVertex){
+		.position = gpu_vec4_from_vec3(p0, 1.0f),
+		.normal = gpu_vec4_from_vec3(gpu_vec3_scale(axis, -1.0f), 0.0f),
+		.color = color,
+	}));
+
+	const u32 ring_start = sb_count(draw_list->vertices);
+	for (i32 i = 0; i <= segs; ++i)
+	{
+		const f32 angle = (f32)i * two_pi / (f32)segs;
+		const f32 c = cosf(angle);
+		const f32 s = sinf(angle);
+		const GpuVec3 n = gpu_vec3_add(gpu_vec3_scale(u, c), gpu_vec3_scale(v, s));
+		const GpuVec3 pos = gpu_vec3_add(p0, gpu_vec3_scale(n, r));
+		sb_push(draw_list->vertices, ((DebugDrawVertex){
+			.position = gpu_vec4_from_vec3(pos, 1.0f),
+			.normal = gpu_vec4_from_vec3(n, 0.0f),
+			.color = color,
+		}));
+	}
+
+	for (i32 i = 0; i < segs; ++i)
+	{
+		const u32 a = ring_start + (u32)i;
+		const u32 b = ring_start + (u32)i + 1;
+		sb_push(draw_list->indices, a);
+		sb_push(draw_list->indices, b);
+		sb_push(draw_list->indices, tip_idx);
+
+		sb_push(draw_list->indices, b);
+		sb_push(draw_list->indices, a);
+		sb_push(draw_list->indices, base_center_idx);
+	}
+}
+
+static void debug_draw_ring(DebugDrawContext* ctx, Vec3 center, Vec3 normal, real radius,
+	real thickness, i32 segments, GpuVec4 color, DebugDrawType draw_type)
+{
+	DebugDrawList* draw_list = debug_draw_get_current_draw_list(ctx, draw_type);
+	const GpuVec3 c = gpu_vec3(center);
+	GpuVec3 n = gpu_vec3(normal);
+	const f32 n_len = hypotf(hypotf(n.x, n.y), n.z);
+	if (n_len <= 1e-6f) { return; }
+	n = gpu_vec3_scale(n, 1.0f / n_len);
+
+	GpuVec3 u, v;
+	debug_draw_ortho_basis(n, &u, &v);
+
+	const f32 r = real_to_f32(radius);
+	const f32 t = real_to_f32(thickness);
+	const i32 segs = MAX(12, segments);
+	const f32 two_pi = 6.28318530717958647692f;
+	const u32 base_idx = sb_count(draw_list->vertices);
+
+	// 4-sided tubular cross-section so the ring stays clearly visible even edge-on.
+	const f32 profile_rad[4] = { t, 0.0f, -t, 0.0f };
+	const f32 profile_axi[4] = { 0.0f, t, 0.0f, -t };
+
+	for (i32 i = 0; i <= segs; ++i)
+	{
+		const f32 angle = (f32)i * two_pi / (f32)segs;
+		const GpuVec3 radial = gpu_vec3_add(gpu_vec3_scale(u, cosf(angle)), gpu_vec3_scale(v, sinf(angle)));
+		const GpuVec3 ring_pt = gpu_vec3_add(c, gpu_vec3_scale(radial, r));
+		for (i32 p = 0; p < 4; ++p)
+		{
+			const GpuVec3 pos = gpu_vec3_add(ring_pt,
+				gpu_vec3_add(gpu_vec3_scale(radial, profile_rad[p]), gpu_vec3_scale(n, profile_axi[p])));
+			sb_push(draw_list->vertices, ((DebugDrawVertex){
+				.position = gpu_vec4_from_vec3(pos, 1.0f),
+				.normal = gpu_vec4_from_vec3(radial, 0.0f),
+				.color = color,
+			}));
+		}
+	}
+
+	for (i32 i = 0; i < segs; ++i)
+	{
+		const u32 curr = base_idx + (u32)(i * 4);
+		const u32 next = curr + 4;
+		for (u32 p = 0; p < 4; ++p)
+		{
+			const u32 p_next = (p + 1) & 3;
+			sb_push(draw_list->indices, curr + p);
+			sb_push(draw_list->indices, next + p);
+			sb_push(draw_list->indices, curr + p_next);
+			sb_push(draw_list->indices, curr + p_next);
+			sb_push(draw_list->indices, next + p);
+			sb_push(draw_list->indices, next + p_next);
+		}
+	}
 }

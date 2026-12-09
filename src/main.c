@@ -22,6 +22,7 @@
 #include "uniforms.h"
 #include "gui.h"
 #include "deferred.h"
+#include "editor/scene_editor.h"
 #include "task/task.h"
 #include "string_type.h"
 
@@ -100,7 +101,7 @@ static bool character_bind(const Scene* scene, Character* out_character)
 	const optional(GameObjectHandle) camera = scene_find_entity(scene, "main_camera");
 	if (!optional_is_set(root) || !optional_is_set(legs) || !optional_is_set(cam_root) || !optional_is_set(camera))
 	{
-		printf("Scene is missing required character entities (player_root, player_legs, camera_root, main_camera)\n");
+		printf("No character follow camera in scene; using debug free-cam.\n");
 		return false;
 	}
 
@@ -118,6 +119,37 @@ static bool character_bind(const Scene* scene, Character* out_character)
 	if (optional_is_set(left_arm))  { out_character->left_arm_object_handle = optional_get(left_arm); }
 	if (optional_is_set(right_arm)) { out_character->right_arm_object_handle = optional_get(right_arm); }
 
+	return true;
+}
+
+static bool character_is_valid(GameObjectManager* manager, const Character* c)
+{
+	return OBJECT_IS_VALID(manager, c->root_object_handle)
+		&& OBJECT_IS_VALID(manager, c->legs_object_handle)
+		&& OBJECT_IS_VALID(manager, c->camera_root_object_handle)
+		&& OBJECT_IS_VALID(manager, c->camera_object_handle)
+		&& OBJECT_GET_COMPONENT(TransformComponent, manager, c->root_object_handle) != NULL
+		&& OBJECT_GET_COMPONENT(TransformComponent, manager, c->legs_object_handle) != NULL
+		&& OBJECT_GET_COMPONENT(TransformComponent, manager, c->camera_root_object_handle) != NULL
+		&& OBJECT_GET_COMPONENT(TransformComponent, manager, c->camera_object_handle) != NULL
+		&& OBJECT_GET_COMPONENT(CameraComponent, manager, c->camera_object_handle) != NULL
+		&& OBJECT_GET_COMPONENT(PlayerControlComponent, manager, c->root_object_handle) != NULL;
+}
+
+static bool character_get_camera_pose(GameObjectManager* manager, const Character* c,
+	Vec3* out_pos, Vec3* out_forward, Vec3* out_up, f32* out_fov)
+{
+	if (!character_is_valid(manager, c)) { return false; }
+	const Mat4 root_transform = trs_to_mat4(game_object_compute_global_transform(manager, c->root_object_handle));
+	const Vec3 root_position = mat4_get_translation(root_transform);
+	const Mat4 cam_transform = trs_to_mat4(game_object_compute_global_transform(manager, c->camera_object_handle));
+	const Vec3 cam_position = mat4_get_translation(cam_transform);
+	CameraComponent* cam_component = OBJECT_GET_COMPONENT(CameraComponent, manager, c->camera_object_handle);
+	cam_component->camera_forward = vec3_normalize(vec3_sub(root_position, cam_position));
+	*out_pos = cam_position;
+	*out_forward = cam_component->camera_forward;
+	*out_up = cam_component->camera_up;
+	*out_fov = cam_component->fov;
 	return true;
 }
 
@@ -356,15 +388,23 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
-	Character character;
-	if (!character_bind(&scene, &character))
+	Character character = {0};
+	bool has_character = character_bind(&scene, &character);
+
+	DebugFreeCam free_cam;
+	debug_free_cam_init(&free_cam);
+	if (has_character)
 	{
-		scene_destroy(&scene, &gpu_device);
-		gpu_destroy_device(&gpu_device);
-		game_object_manager_destroy(game_object_manager_ptr);
-		task_system_shutdown(&task_system);
-		return 1;
+		Vec3 init_cam_pos, init_cam_fwd, init_cam_up;
+		f32 init_cam_fov;
+		if (character_get_camera_pose(game_object_manager_ptr, &character, &init_cam_pos, &init_cam_fwd, &init_cam_up, &init_cam_fov))
+		{
+			debug_free_cam_sync_from_pose(&free_cam, init_cam_pos, init_cam_fwd, init_cam_fov);
+		}
 	}
+
+	SceneEditor scene_editor;
+	scene_editor_init(&scene_editor);
 
 	// Create Per Object Bind Group Layout at set index 1
 	GpuBindGroupLayoutCreateInfo per_object_bind_group_layout_create_info = {
@@ -634,6 +674,7 @@ int main(int argc, char** argv)
 	bool show_mouse = true;
 	window_show_mouse_cursor(&window, show_mouse);
 	bool reset_key_was_down = false;
+	f64 last_anim_update_time_ms = 0.0;
 	const real max_physics_step = REAL_RATIO(1, 60);
 	const i32 max_physics_steps_per_frame = 3;
 
@@ -688,7 +729,7 @@ int main(int argc, char** argv)
 			.y = real_from_i32(mouse_delta_y),
 		};
 
-		// Mouse Lock
+		// Mouse Lock / Editor Mode toggle (Ctrl + I)
 		static bool show_mouse_pressed_last_frame = false;
 		const bool show_debug_ui_pressed = window_input_pressed(&window, 'I')
 										&& window_input_pressed(&window, KEY_LEFT_CONTROL);
@@ -697,6 +738,16 @@ int main(int argc, char** argv)
 		{
 			show_mouse = !show_mouse;
 			window_show_mouse_cursor(&window, show_mouse);
+			// Sync debug free-cam from character follow camera when entering Ctrl+I mode
+			if (show_mouse && has_character)
+			{
+				Vec3 c_pos, c_fwd, c_up;
+				f32 c_fov;
+				if (character_get_camera_pose(game_object_manager_ptr, &character, &c_pos, &c_fwd, &c_up, &c_fov))
+				{
+					debug_free_cam_sync_from_pose(&free_cam, c_pos, c_fwd, c_fov);
+				}
+			}
 			show_mouse_pressed_last_frame = true;
 		}
 		else if (!show_debug_ui_pressed)
@@ -704,7 +755,7 @@ int main(int argc, char** argv)
 			show_mouse_pressed_last_frame = false;
 		}
 
-        // BEGIN Gui
+		// BEGIN Gui
 		static f32 global_animation_rate = 1.0f;
 
 		GuiFrameState gui_frame_state = {
@@ -722,6 +773,57 @@ int main(int argc, char** argv)
 		const bool reset_key_down = window_input_pressed(&window, 'R');
 		bool reset_simulation = reset_key_down && !reset_key_was_down;
 		reset_key_was_down = reset_key_down;
+
+		if (!show_mouse)
+		{
+			int x, y;
+			window_get_position(&window, &x, &y);
+
+			int width, height;
+			window_get_dimensions(&window, &width, &height);
+
+			window_set_mouse_pos(&window, x + width / 2, y + height / 2);
+		}
+
+		if (has_character && !character_is_valid(game_object_manager_ptr, &character))
+		{
+			has_character = false;
+		}
+
+		// Use debug free-cam in Ctrl+I mode OR whenever the scene has no character follow camera.
+		const bool use_free_cam = show_mouse || !has_character;
+		if (use_free_cam)
+		{
+			const bool allow_look = !show_mouse || window_input_pressed(&window, KEY_RIGHT_MOUSE);
+			debug_free_cam_update(&free_cam, &window, simulation_dt, mouse_delta, allow_look, true);
+		}
+		else
+		{
+			character_update(&(CharacterUpdateData) {
+				.character = &character,
+				.window = &window,
+				.game_object_manager = &game_object_manager,
+				.delta_time = simulation_dt,
+				.mouse_delta = mouse_delta,
+			});
+		}
+
+		// Compute active camera pose for viewport picking, gizmos, and rendering.
+		Vec3 active_cam_pos = free_cam.position;
+		Vec3 active_cam_forward = debug_free_cam_forward(&free_cam);
+		Vec3 active_cam_up = vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO);
+		f32 active_cam_fov = free_cam.fov;
+		if (!use_free_cam && has_character)
+		{
+			if (!character_get_camera_pose(game_object_manager_ptr, &character,
+				&active_cam_pos, &active_cam_forward, &active_cam_up, &active_cam_fov))
+			{
+				has_character = false;
+			}
+		}
+
+		// Build all GUI before viewport picking/gizmos so gui_wants_mouse() is exact for this frame.
+		sbuffer(GameObjectHandle) deleted_handles = NULL;
 		const GuiStyle* style = &gui_context.style;
 		const f32 controls_width = 248;
 		const f32 controls_height = 2 * style->inset + 4 * style->row_height + 3 * style->gap;
@@ -745,28 +847,106 @@ int main(int argc, char** argv)
 			gui_toggle(&gui_context, "Impact rechecks", &physics_scene->recheck_impacts, row, true);
 			row.position.y += stride;
 			gui_toggle(&gui_context, "Shadow cascades", &renderer.cascades_enabled, row, true);
+
+			const f64 elapsed_seconds = time_seconds(accumulated_ticks);
+			const f64 average_fps = elapsed_seconds > 0 ? frames_rendered / elapsed_seconds : 0;
+			const f32 panel_width = fminf(348, window_width - 2 * style->inset);
+			GpuVec2 panel_pos = gpu_vec2_new(window_width - panel_width - style->inset, style->inset);
+			if (panel_pos.x < controls_width + 2 * style->inset)
+			{
+				panel_pos.y += controls_height + style->gap;
+			}
+			if (draw_performance_panel(&gui_context, average_fps, last_anim_update_time_ms, panel_pos, panel_width))
+			{
+				accumulated_ticks = 0;
+				frames_rendered = 0;
+			}
+
+			// Scene Editor & Inspector windows
+			scene_editor_draw_ui(&scene_editor, &gui_context, game_object_manager_ptr, &scene, &gpu_device,
+				&per_object_bind_group_layout, active_cam_pos, active_cam_forward, &deleted_handles);
+
+			static GuiWindow gui_window_1 = {
+				.name = "UI controls",
+				.window_rect = {.position = {272, 204}, .size = {248, 292}, .z_order = 1},
+				.is_expanded = false, .is_open = true, .is_resizable = true, .is_movable = true,
+			};
+			static GuiWindow gui_window_2 = {
+				.name = "Window options",
+				.window_rect = {.position = {532, 204}, .size = {248, 132}, .z_order = 2},
+				.is_expanded = true, .is_open = false, .is_resizable = true, .is_movable = true,
+			};
+
+			gui_window_begin(&gui_context, &gui_window_1);
+			gui_window_toggle(&gui_context, &gui_window_1, "Window options", &gui_window_2.is_open);
+			static bool show_bezier = false;
+			gui_window_toggle(&gui_context, &gui_window_1, "Bezier curve", &show_bezier);
+			gui_window_slider_f32(&gui_context, &gui_window_1, &global_animation_rate, gpu_vec2_new(-5, 5), "Animation rate");
+
+			for (u32 i = 0; i < 12; ++i)
+			{
+				char buffer[256];
+				snprintf(buffer, sizeof(buffer), "Btn %u", i);
+				if (gui_window_button(&gui_context, &gui_window_1, buffer) == GUI_CLICKED)
+				{
+					printf("Clicked %s\n", buffer);
+				}
+			}
+			gui_window_end(&gui_context, &gui_window_1);
+
+			gui_window_begin(&gui_context, &gui_window_2);
+			gui_window_toggle(&gui_context, &gui_window_2, "Movable", &gui_window_2.is_movable);
+			gui_window_toggle(&gui_context, &gui_window_2, "Resizable", &gui_window_2.is_resizable);
+			gui_window_end(&gui_context, &gui_window_2);
+
+			if (show_bezier)
+			{
+				static GpuVec2 bezier_points[] = {
+					{.x = 400, .y = 200},
+					{.x = 600, .y = 200},
+					{.x = 800, .y = 600},
+					{.x = 1000, .y = 600},
+				};
+				gui_bezier(&gui_context, 4, bezier_points, 25, (GpuVec4){0.6f, 0, 0, 1}, 5);
+
+				for (u32 i = 0; i < 4; ++i)
+				{
+					const GpuVec2 bezier_button_size = gpu_vec2_new(25, 25);
+					if (gui_button(&gui_context, "", gpu_vec2_sub(bezier_points[i], gpu_vec2_scale(bezier_button_size, 0.5f)),
+					bezier_button_size) == GUI_HELD)
+					{
+						bezier_points[i] = gpu_vec2_add(bezier_points[i], gpu_vec2_new(mouse_delta_x, mouse_delta_y));
+					}
+				}
+			}
+
+			GpuBufferWriteInfo gui_index_buffer_write_info = {
+				.buffer = &gui_index_buffer,
+				.size = sizeof(u32) * sb_count(gui_context.draw_data.indices),
+				.data = gui_context.draw_data.indices,
+			};
+			gpu_write_buffer(&gpu_device, &gui_index_buffer_write_info);
+
+			GpuBufferWriteInfo gui_vertex_buffer_write_info = {
+				.buffer = &gui_vertex_buffer,
+				.size = sizeof(GuiVert) * sb_count(gui_context.draw_data.vertices),
+				.data = gui_context.draw_data.vertices,
+			};
+			gpu_write_buffer(&gpu_device, &gui_vertex_buffer_write_info);
 		}
 
-		if (!show_mouse) 
+		// Viewport entity picking & 3D transform gizmo interaction
+		scene_editor_update_viewport(&scene_editor, game_object_manager_ptr, &scene, &gpu_device,
+			&per_object_bind_group_layout, &window, &gui_context, active_cam_pos, active_cam_forward,
+			active_cam_up, active_cam_fov, mouse_x, mouse_y, window_width, window_height, show_mouse, &deleted_handles);
+
+		if (sb_count(deleted_handles) > 0)
 		{
-			int x,y;
-			window_get_position(&window, &x, &y);
-
-			int width, height;
-			window_get_dimensions(&window, &width, &height);
-
-			window_set_mouse_pos(&window, x + width/2, y + height/2);
-		}
-
-		if (!show_mouse)
-		{
-			character_update(&(CharacterUpdateData) {
-				.character = &character,
-				.window = &window,
-				.game_object_manager = &game_object_manager,
-				.delta_time = simulation_dt,
-				.mouse_delta = mouse_delta,
-			});
+			if (has_character && !character_is_valid(game_object_manager_ptr, &character))
+			{
+				has_character = false;
+			}
+			sb_free(deleted_handles);
 		}
 
 		// Animation Update
@@ -851,22 +1031,39 @@ int main(int argc, char** argv)
 		//MEMORY_LOG_STATS();
 
 		u64 anim_update_end_time = time_now();
-		const f64 anim_update_time_ms = time_seconds(anim_update_end_time - anim_update_start_time) * 1000.0;
+		last_anim_update_time_ms = time_seconds(anim_update_end_time - anim_update_start_time) * 1000.0;
 
 		// Update Physics scene
-		PhysicsBody* character_collider = OBJECT_GET_COMPONENT(PhysicsBodyComponent, game_object_manager_ptr, character.root_object_handle)->body;
-		const TRS character_root = game_object_compute_global_transform(&game_object_manager, character.root_object_handle);
-		const Vec3 collider_target = character_collider_center(character_root);
+		PhysicsBody* character_collider = NULL;
+		Vec3 collider_target = vec3_zero;
+		if (has_character && character_is_valid(game_object_manager_ptr, &character))
+		{
+			PhysicsBodyComponent* pb_comp = OBJECT_GET_COMPONENT(PhysicsBodyComponent, game_object_manager_ptr, character.root_object_handle);
+			if (pb_comp && pb_comp->body)
+			{
+				character_collider = pb_comp->body;
+				const TRS character_root = game_object_compute_global_transform(&game_object_manager, character.root_object_handle);
+				collider_target = character_collider_center(character_root);
+			}
+		}
+
 		if (reset_simulation)
 		{
+			if (scene_editor.drag.active)
+			{
+				scene_editor_end_drag(&scene_editor, game_object_manager_ptr, &scene, &gpu_device, &per_object_bind_group_layout);
+			}
 			physics_scene_reset(physics_scene);
 		}
 		else
 		{
-			// Sweep from the previous pose so contacts see the player's velocity, including sprinting.
-			character_collider->linear_velocity = real_gt(simulation_dt, REAL_ZERO)
-				? vec3_scale(vec3_sub(collider_target, character_collider->position), real_inv(simulation_dt))
-				: vec3_zero;
+			if (character_collider && scene_editor.dragged_body != character_collider)
+			{
+				// Sweep from the previous pose so contacts see the player's velocity, including sprinting.
+				character_collider->linear_velocity = real_gt(simulation_dt, REAL_ZERO)
+					? vec3_scale(vec3_sub(collider_target, character_collider->position), real_inv(simulation_dt))
+					: vec3_zero;
+			}
 			const i32 steps = real_to_i32(real_ceil(real_div(simulation_dt, max_physics_step)));
 			if (steps > 0)
 			{
@@ -875,113 +1072,21 @@ int main(int argc, char** argv)
 			}
 		}
 		// Anchor the collider to the current player pose even on the reset frame.
-		character_collider->position = collider_target;
-
-		// GUI
-		if (show_mouse)
+		if (character_collider && scene_editor.dragged_body != character_collider)
 		{
-			const f64 elapsed_seconds = time_seconds(accumulated_ticks);
-			const f64 average_fps = elapsed_seconds > 0 ? frames_rendered / elapsed_seconds : 0;
-			const f32 panel_width = fminf(348, window_width - 2 * style->inset);
-			GpuVec2 panel_pos = gpu_vec2_new(window_width - panel_width - style->inset, style->inset);
-			if (panel_pos.x < controls_width + 2 * style->inset)
-			{
-				panel_pos.y += controls_height + style->gap;
-			}
-			if (draw_performance_panel(&gui_context, average_fps, anim_update_time_ms, panel_pos, panel_width))
-			{
-				accumulated_ticks = 0;
-				frames_rendered = 0;
-			}
-
-			static GuiWindow gui_window_1 = {
-				.name = "UI controls",
-				.window_rect = {.position = {12, 204}, .size = {248, 292}, .z_order = 1},
-				.is_expanded = true, .is_open = true, .is_resizable = true, .is_movable = true,
-			};
-			static GuiWindow gui_window_2 = {
-				.name = "Window options",
-				.window_rect = {.position = {272, 204}, .size = {248, 132}, .z_order = 2},
-				.is_expanded = true, .is_open = false, .is_resizable = true, .is_movable = true,
-			};
-
-			gui_window_begin(&gui_context, &gui_window_1);
-			gui_window_toggle(&gui_context, &gui_window_1, "Window options", &gui_window_2.is_open);
-			static bool show_bezier = false;
-			gui_window_toggle(&gui_context, &gui_window_1, "Bezier curve", &show_bezier);
-			gui_window_slider_f32(&gui_context, &gui_window_1, &global_animation_rate, gpu_vec2_new(-5, 5), "Animation rate");
-
-			for (u32 i = 0; i < 12; ++i)
-			{
-				char buffer[256];
-				snprintf(buffer, sizeof(buffer), "Btn %u", i);
-				if (gui_window_button(&gui_context, &gui_window_1, buffer) == GUI_CLICKED)
-				{
-					printf("Clicked %s\n", buffer);
-				}
-			}
-			gui_window_end(&gui_context, &gui_window_1);
-
-			gui_window_begin(&gui_context, &gui_window_2);
-			gui_window_toggle(&gui_context, &gui_window_2, "Movable", &gui_window_2.is_movable);
-			gui_window_toggle(&gui_context, &gui_window_2, "Resizable", &gui_window_2.is_resizable);
-			gui_window_end(&gui_context, &gui_window_2);
-
-			if (show_bezier)
-			{
-				static GpuVec2 bezier_points[] = {
-					{.x = 400, .y = 200},
-					{.x = 600, .y = 200},
-					{.x = 800, .y = 600},
-					{.x = 1000, .y = 600},
-				};
-				gui_bezier(&gui_context, 4, bezier_points, 25, (GpuVec4){0.6f, 0, 0, 1}, 5);
-
-				// Bezier Controls
-				for (u32 i = 0; i < 4; ++i)
-				{
-					const GpuVec2 bezier_button_size = gpu_vec2_new(25, 25);
-					if (gui_button(&gui_context, "", gpu_vec2_sub(bezier_points[i], gpu_vec2_scale(bezier_button_size, 0.5f)),
-					bezier_button_size) == GUI_HELD)
-					{
-						bezier_points[i] = gpu_vec2_add(bezier_points[i], gpu_vec2_new(mouse_delta_x, mouse_delta_y));
-					}
-				}
-			}
-
-			GpuBufferWriteInfo gui_index_buffer_write_info = {
-				.buffer = &gui_index_buffer,
-				.size = sizeof(u32) * sb_count(gui_context.draw_data.indices),
-				.data = gui_context.draw_data.indices,
-			};
-			gpu_write_buffer(&gpu_device, &gui_index_buffer_write_info);
-
-			GpuBufferWriteInfo gui_vertex_buffer_write_info = {
-				.buffer = &gui_vertex_buffer,
-				.size = sizeof(GuiVert) * sb_count(gui_context.draw_data.vertices),
-				.data = gui_context.draw_data.vertices,
-			};
-			gpu_write_buffer(&gpu_device, &gui_vertex_buffer_write_info);
+			character_collider->position = collider_target;
 		}
 
 		{	// Update camera and light views for this frame.
 			GlobalUniformStruct global_uniform_data = {};
-			Mat4 root_transform = trs_to_mat4(game_object_compute_global_transform(&game_object_manager, character.root_object_handle));
-			Vec3 root_position = mat4_get_translation(root_transform);
-			Mat4 cam_transform = trs_to_mat4(game_object_compute_global_transform(&game_object_manager, character.camera_object_handle));
-			Vec3 cam_position = mat4_get_translation(cam_transform);
-
-			CameraComponent* cam_component = OBJECT_GET_COMPONENT(CameraComponent, &game_object_manager, character.camera_object_handle);
-			assert(cam_component);
-			cam_component->camera_forward = vec3_normalize(vec3_sub(root_position, cam_position));
-			const Vec3 cam_target = vec3_add(cam_position, cam_component->camera_forward);
-			global_uniform_data.view = gpu_mat4(mat4_look_at(cam_position, cam_target, cam_component->camera_up));
+			const Vec3 cam_target = vec3_add(active_cam_pos, active_cam_forward);
+			global_uniform_data.view = gpu_mat4(mat4_look_at(active_cam_pos, cam_target, active_cam_up));
 			const float near_plane = 0.01f, far_plane = 4000.0f;
-			global_uniform_data.projection = gpu_mat4_perspective(cam_component->fov, (f32)extent.width / extent.height, near_plane, far_plane);
+			global_uniform_data.projection = gpu_mat4_perspective(active_cam_fov, (f32)extent.width / extent.height, near_plane, far_plane);
 			global_uniform_data.light_dir = gpu_vec4_from_vec3(gpu_vec3(sun_direction), 0);
 			if (renderer.cascades_enabled)
 			{
-				update_cascades(&global_uniform_data, sun_direction, cam_position, cam_component->camera_forward, near_plane, far_plane);
+				update_cascades(&global_uniform_data, sun_direction, active_cam_pos, active_cam_forward, near_plane, far_plane);
 				for (u32 i = 0; i < SHADOW_CASCADE_COUNT; ++i)
                 {
 					gpu_write_buffer(&gpu_device, &(GpuBufferWriteInfo){
@@ -990,7 +1095,7 @@ int main(int argc, char** argv)
                 }
 			}
 
-			global_uniform_data.eye = gpu_vec4(vec4_from_vec3(cam_position, REAL_ZERO));
+			global_uniform_data.eye = gpu_vec4(vec4_from_vec3(active_cam_pos, REAL_ZERO));
 
 			GpuBufferWriteInfo global_uniform_buffer_write_info = {
 				.buffer = &camera_views[current_frame].buffer,
@@ -1112,6 +1217,9 @@ int main(int argc, char** argv)
 				.shade = false,
 			});
 
+			scene_editor_draw_overlays(&scene_editor, game_object_manager_ptr, &debug_draw_context,
+				active_cam_pos, active_cam_fov, show_mouse);
+
 			debug_draw_end_frame(&debug_draw_context, &gpu_device);
 		}
 
@@ -1152,6 +1260,7 @@ int main(int argc, char** argv)
 	gpu_device_wait_idle(&gpu_device);
 
 	// Cleanup
+	scene_editor_shutdown(&scene_editor);
 	scene_destroy(&scene, &gpu_device);
 
 	sb_free(meshes);

@@ -139,12 +139,14 @@ typedef struct TransformComponent
 typedef struct StaticModelComponent
 {
 	StaticModel static_model;
+	const char* asset_path;
 	bool disable_shadow_casting;
 } StaticModelComponent;
 
 typedef struct AnimatedModelComponent
 {
 	AnimatedModel animated_model;
+	const char* asset_path;
 	GpuBuffer joint_matrices_buffer;
 	GpuMat4* mapped_buffer_data;
 	real animation_rate;
@@ -177,6 +179,25 @@ typedef struct PhysicsBodyComponent
 	PhysicsBody* body;
 } PhysicsBodyComponent;
 
+typedef struct ArrayComponent
+{
+	i32 count_x;
+	i32 count_y;
+	i32 count_z;
+	Vec3 offset;
+	bool has_alt_color;
+	GpuVec3 alt_color;
+} ArrayComponent;
+
+typedef struct ScatterComponent
+{
+	i32 count;
+	Vec3 bounds; // half-extents around template position
+	u64 seed;
+	bool has_anim_rate_range;
+	Vec2 anim_rate_range;
+} ScatterComponent;
+
 typedef enum ComponentType
 {
 	COMPONENT_TYPE(TransformComponent),
@@ -186,12 +207,15 @@ typedef enum ComponentType
 	COMPONENT_TYPE(PlayerControlComponent),
 	COMPONENT_TYPE(CameraComponent),
 	COMPONENT_TYPE(PhysicsBodyComponent),
+	COMPONENT_TYPE(ArrayComponent),
+	COMPONENT_TYPE(ScatterComponent),
 	COMPONENT_TYPE_COUNT,
 } ComponentType;
 
 typedef struct GameObject
 {
 	bool is_valid;
+	GameObjectHandle generated_by; // INVALID_INDEX for authored entities
 	i64 component_ids[COMPONENT_TYPE_COUNT];
 } GameObject;
 
@@ -208,6 +232,8 @@ typedef struct GameObjectManager
 	DEFINE_COMPONENT_STORAGE(PlayerControlComponent);
 	DEFINE_COMPONENT_STORAGE(CameraComponent);
 	DEFINE_COMPONENT_STORAGE(PhysicsBodyComponent);
+	DEFINE_COMPONENT_STORAGE(ArrayComponent);
+	DEFINE_COMPONENT_STORAGE(ScatterComponent);
 
 } GameObjectManager;
 
@@ -217,6 +243,8 @@ DEFINE_COMPONENT_INTERFACE(AnimatedModelComponent);
 DEFINE_COMPONENT_INTERFACE(ObjectRenderDataComponent);
 DEFINE_COMPONENT_INTERFACE(PlayerControlComponent);
 DEFINE_COMPONENT_INTERFACE(CameraComponent);
+DEFINE_COMPONENT_INTERFACE(ArrayComponent);
+DEFINE_COMPONENT_INTERFACE(ScatterComponent);
 
 static PhysicsBodyComponent physics_body_component_create(GameObjectManager* manager, const PhysicsBody* body)
 {
@@ -264,12 +292,17 @@ void game_object_manager_destroy(GameObjectManager* manager)
 	sb_free(manager->COMPONENT_DATA_VAR_NAME(CameraComponent).free_list);
 	sb_free(manager->COMPONENT_DATA_VAR_NAME(PhysicsBodyComponent).component_array);
 	sb_free(manager->COMPONENT_DATA_VAR_NAME(PhysicsBodyComponent).free_list);
+	sb_free(manager->COMPONENT_DATA_VAR_NAME(ArrayComponent).component_array);
+	sb_free(manager->COMPONENT_DATA_VAR_NAME(ArrayComponent).free_list);
+	sb_free(manager->COMPONENT_DATA_VAR_NAME(ScatterComponent).component_array);
+	sb_free(manager->COMPONENT_DATA_VAR_NAME(ScatterComponent).free_list);
 }
 
 GameObjectHandle game_object_manager_add_object(GameObjectManager* manager)
 {	
 	GameObject new_object = {
 		.is_valid = true,
+		.generated_by = { .idx = INVALID_INDEX },
 	};
 	memset(new_object.component_ids, -1, sizeof(i64) * COMPONENT_TYPE_COUNT);
 
@@ -316,8 +349,28 @@ void game_object_manager_remove_object(GameObjectManager* manager, GameObjectHan
 	OBJECT_SET_COMPONENT(ObjectRenderDataComponent, manager, in_handle, NULL);
 	OBJECT_SET_COMPONENT(PlayerControlComponent, manager, in_handle, NULL);
 	OBJECT_SET_COMPONENT(CameraComponent, manager, in_handle, NULL);
+	OBJECT_SET_COMPONENT(ArrayComponent, manager, in_handle, NULL);
+	OBJECT_SET_COMPONENT(ScatterComponent, manager, in_handle, NULL);
 	manager->game_object_array[obj_idx].is_valid = false;
+	manager->game_object_array[obj_idx].generated_by.idx = INVALID_INDEX;
 	sb_push(manager->game_object_free_list, ((GameObjectHandle){.idx = obj_idx }));
+}
+
+static inline bool game_object_is_generated(const GameObjectManager* manager, GameObjectHandle handle)
+{
+	return handle.idx >= 0 && handle.idx < sb_count(manager->game_object_array)
+		&& manager->game_object_array[handle.idx].generated_by.idx != INVALID_INDEX;
+}
+
+static inline GameObjectHandle game_object_resolve_authored(GameObjectManager* manager, GameObjectHandle handle)
+{
+	if (!OBJECT_IS_VALID(manager, handle)) { return handle; }
+	const GameObjectHandle source = manager->game_object_array[handle.idx].generated_by;
+	if (source.idx != INVALID_INDEX && OBJECT_IS_VALID(manager, source))
+	{
+		return source;
+	}
+	return handle;
 }
 
 // Component Helper Functions
@@ -486,6 +539,24 @@ void game_object_render_data_setup(GameObjectManager* manager, GpuDevice* in_gpu
 	}
 
 	OBJECT_CREATE_COMPONENT(ObjectRenderDataComponent, manager, object_handle, object_render_data);
+}
+
+static void game_object_render_data_destroy(GameObjectManager* manager, GpuDevice* gpu_device, GameObjectHandle object_handle)
+{
+	ObjectRenderDataComponent* render_data = OBJECT_GET_COMPONENT(ObjectRenderDataComponent, manager, object_handle);
+	if (!render_data) { return; }
+	for (i32 i = 0; i < sb_count(render_data->bind_groups); ++i)
+	{
+		gpu_destroy_bind_group(gpu_device, &render_data->bind_groups[i]);
+	}
+	for (i32 i = 0; i < sb_count(render_data->uniform_buffers); ++i)
+	{
+		gpu_destroy_buffer(gpu_device, &render_data->uniform_buffers[i]);
+	}
+	sb_free(render_data->bind_groups);
+	sb_free(render_data->uniform_buffers);
+	sb_free(render_data->uniform_data);
+	OBJECT_SET_COMPONENT(ObjectRenderDataComponent, manager, object_handle, NULL);
 }
 
 //FCS TODO: Would like to get rid of render data component

@@ -8,7 +8,7 @@ static const GpuFormat gbuffer_formats[] = {GPU_FORMAT_RGBA8_UNORM, GPU_FORMAT_R
 typedef struct DeferredRenderer
 {
 	bool cascades_enabled;
-	GpuRenderPipeline mesh, mesh_shadow, solid, solid_shadow, wireframe, lighting;
+	GpuRenderPipeline mesh, mesh_shadow, solid, solid_shadow, wireframe, overlay, lighting;
 	GpuTexture gbuffer[ARRAY_COUNT(gbuffer_formats)], depth, shadows[SHADOW_CASCADE_COUNT];
 	GpuTextureExtent extent;
 	GpuBindGroupLayout inputs_layout;
@@ -93,6 +93,10 @@ static void deferred_init(DeferredRenderer* renderer, GpuDevice* device, GpuBind
 	wire.polygon_mode = GPU_POLYGON_MODE_LINE;
 	wire.blend_enabled = true;
 	renderer->wireframe = create_scene_pipeline(device, wire, "bin/shaders/debug_draw.vert", "bin/shaders/debug_draw.frag");
+	GpuRenderPipelineCreateInfo overlay = screen;
+	overlay.depth_test_enabled = false;
+	overlay.blend_enabled = true;
+	renderer->overlay = create_scene_pipeline(device, overlay, "bin/shaders/debug_draw.vert", "bin/shaders/debug_draw.frag");
 	layouts[1] = &renderer->inputs_layout;
 	renderer->lighting = create_scene_pipeline(device, screen, "bin/shaders/lighting.vert", "bin/shaders/lighting.frag");
 
@@ -151,7 +155,7 @@ static void deferred_shutdown(DeferredRenderer* renderer, GpuDevice* device)
 	destroy_gbuffer(renderer, device);
 	for (u32 i = 0; i < SHADOW_CASCADE_COUNT; ++i) gpu_destroy_texture(device, &renderer->shadows[i]);
 	GpuRenderPipeline* pipelines[] = {&renderer->mesh, &renderer->mesh_shadow, &renderer->solid,
-		&renderer->solid_shadow, &renderer->wireframe, &renderer->lighting};
+		&renderer->solid_shadow, &renderer->wireframe, &renderer->overlay, &renderer->lighting};
 	for (u32 i = 0; i < ARRAY_COUNT(pipelines); ++i) gpu_destroy_render_pipeline(device, pipelines[i]);
 }
 
@@ -259,6 +263,15 @@ static void deferred_render(DeferredRenderer* renderer, GpuDevice* device, GpuCo
 		depth.load_action = GPU_LOAD_ACTION_LOAD;
 		gpu_begin_render_pass(device, &(GpuRenderPassCreateInfo){1, &color, &depth, commands}, &pass);
 		debug_draw_record_list(wires, &pass, &renderer->wireframe, &camera->group);
+		gpu_end_render_pass(&pass);
+	}
+
+	DebugDrawList* overlays = debug_draw_get_current_draw_list(debug, DEBUG_DRAW_TYPE_OVERLAY);
+	if (sb_count(overlays->indices))
+	{
+		color.load_action = GPU_LOAD_ACTION_LOAD;
+		gpu_begin_render_pass(device, &(GpuRenderPassCreateInfo){1, &color, NULL, commands}, &pass);
+		debug_draw_record_list(overlays, &pass, &renderer->overlay, &camera->group);
 		gpu_end_render_pass(&pass);
 	}
 }

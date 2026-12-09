@@ -10,7 +10,7 @@
 #include "math/real.h"
 #include "memory/arena.h"
 
-// ---- Scene DSL Arena Helpers (8-byte aligned, zeroed) ---- //
+// ---- Scene Arena Helpers (8-byte aligned, zeroed) ---- //
 
 static inline void* scene_arena_alloc(Arena* arena, u64 size)
 {
@@ -50,12 +50,6 @@ typedef enum SceneTokenKind
 	SCENE_TOK_KW_ENTITY,
 	SCENE_TOK_KW_CONSTRAINT,
 	SCENE_TOK_KW_LET,
-	SCENE_TOK_KW_FOR,
-	SCENE_TOK_KW_IN,
-	SCENE_TOK_KW_STEP,
-	SCENE_TOK_KW_IF,
-	SCENE_TOK_KW_ELSE,
-	SCENE_TOK_KW_DEF,
 	SCENE_TOK_KW_TRUE,
 	SCENE_TOK_KW_FALSE,
 
@@ -70,25 +64,13 @@ typedef enum SceneTokenKind
 	SCENE_TOK_COLON,     // :
 	SCENE_TOK_SEMI,      // ;
 	SCENE_TOK_DOT,       // .
-	SCENE_TOK_DOTDOT,    // ..
-	SCENE_TOK_QUESTION,  // ?
 
 	// Operators
 	SCENE_TOK_PLUS,      // +
 	SCENE_TOK_MINUS,     // -
 	SCENE_TOK_STAR,      // *
 	SCENE_TOK_SLASH,     // /
-	SCENE_TOK_PERCENT,   // %
 	SCENE_TOK_ASSIGN,    // =
-	SCENE_TOK_EQ,        // ==
-	SCENE_TOK_NEQ,       // !=
-	SCENE_TOK_LT,        // <
-	SCENE_TOK_LE,        // <=
-	SCENE_TOK_GT,        // >
-	SCENE_TOK_GE,        // >=
-	SCENE_TOK_AND,       // &&
-	SCENE_TOK_OR,        // ||
-	SCENE_TOK_NOT,       // !
 } SceneTokenKind;
 
 typedef struct SceneToken
@@ -111,8 +93,8 @@ typedef struct SceneField
 	i32 line;
 	i32 col;
 	bool is_block;
-	SceneExpr* value;              // when !is_block
-	struct SceneField* sub_fields; // when is_block (linked list)
+	SceneExpr* value;
+	struct SceneField* sub_fields;
 	struct SceneField* next;
 } SceneField;
 
@@ -131,24 +113,16 @@ typedef struct SceneExprListNode
 	struct SceneExprListNode* next;
 } SceneExprListNode;
 
-typedef struct SceneIdentListNode
-{
-	const char* name;
-	struct SceneIdentListNode* next;
-} SceneIdentListNode;
-
 typedef enum SceneExprKind
 {
 	SCENE_EXPR_NUMBER,
 	SCENE_EXPR_BOOL,
 	SCENE_EXPR_STRING,
 	SCENE_EXPR_IDENT,
-	SCENE_EXPR_LIST,
+	SCENE_EXPR_POINT_LIST,
 	SCENE_EXPR_UNARY,
 	SCENE_EXPR_BINARY,
-	SCENE_EXPR_TERNARY,
 	SCENE_EXPR_CALL,
-	SCENE_EXPR_INDEX,
 	SCENE_EXPR_MEMBER,
 	SCENE_EXPR_ENTITY,
 } SceneExprKind;
@@ -164,12 +138,10 @@ struct SceneExpr
 		bool bool_val;
 		const char* string_val;
 		const char* ident_name;
-		struct { SceneExprListNode* items; i32 count; } list;
+		struct { SceneExprListNode* items; i32 count; } point_list;
 		struct { SceneTokenKind op; SceneExpr* operand; } unary;
 		struct { SceneTokenKind op; SceneExpr* left; SceneExpr* right; } binary;
-		struct { SceneExpr* cond; SceneExpr* then_expr; SceneExpr* else_expr; } ternary;
 		struct { SceneExpr* callee; SceneExprListNode* args; i32 arg_count; } call;
-		struct { SceneExpr* target; SceneExpr* index; } index;
 		struct { SceneExpr* target; const char* member; } member;
 		struct { const char* name; SceneComponentBlock* components; } entity;
 	};
@@ -179,10 +151,6 @@ typedef enum SceneStmtKind
 {
 	SCENE_STMT_SCENE,
 	SCENE_STMT_LET,
-	SCENE_STMT_FOR_RANGE,
-	SCENE_STMT_FOR_LIST,
-	SCENE_STMT_IF,
-	SCENE_STMT_DEF,
 	SCENE_STMT_CONSTRAINT,
 	SCENE_STMT_EXPR,
 } SceneStmtKind;
@@ -196,10 +164,6 @@ struct SceneStmt
 	{
 		struct { SceneField* fields; } scene_block;
 		struct { const char* name; SceneExpr* value; } let_stmt;
-		struct { const char* var_name; SceneExpr* start; SceneExpr* end; SceneExpr* step; SceneStmt* body; } for_range;
-		struct { const char* var_name; SceneExpr* iterable; SceneStmt* body; } for_list;
-		struct { SceneExpr* cond; SceneStmt* then_body; SceneStmt* else_body; } if_stmt;
-		struct { const char* name; SceneIdentListNode* params; i32 param_count; SceneStmt* body; } def_stmt;
 		struct { const char* type_name; SceneField* fields; } constraint_stmt;
 		struct { SceneExpr* expr; } expr_stmt;
 	};
@@ -332,12 +296,6 @@ static SceneTokenKind scene_ident_or_keyword(const char* start, size_t len)
 	if (scene_tok_matches(start, len, "entity"))     { return SCENE_TOK_KW_ENTITY; }
 	if (scene_tok_matches(start, len, "constraint")) { return SCENE_TOK_KW_CONSTRAINT; }
 	if (scene_tok_matches(start, len, "let"))        { return SCENE_TOK_KW_LET; }
-	if (scene_tok_matches(start, len, "for"))        { return SCENE_TOK_KW_FOR; }
-	if (scene_tok_matches(start, len, "in"))         { return SCENE_TOK_KW_IN; }
-	if (scene_tok_matches(start, len, "step"))       { return SCENE_TOK_KW_STEP; }
-	if (scene_tok_matches(start, len, "if"))         { return SCENE_TOK_KW_IF; }
-	if (scene_tok_matches(start, len, "else"))       { return SCENE_TOK_KW_ELSE; }
-	if (scene_tok_matches(start, len, "def"))        { return SCENE_TOK_KW_DEF; }
 	if (scene_tok_matches(start, len, "true"))       { return SCENE_TOK_KW_TRUE; }
 	if (scene_tok_matches(start, len, "false"))      { return SCENE_TOK_KW_FALSE; }
 	return SCENE_TOK_IDENT;
@@ -361,7 +319,6 @@ static SceneToken scene_lexer_next(SceneParser* p)
 		return (SceneToken){ .kind = SCENE_TOK_EOF, .start = start, .length = 0, .line = line, .col = col };
 	}
 
-	// Identifier or keyword
 	if (isalpha((unsigned char)c) || c == '_')
 	{
 		while (isalnum((unsigned char)scene_lexer_peek(p)) || scene_lexer_peek(p) == '_')
@@ -378,7 +335,6 @@ static SceneToken scene_lexer_next(SceneParser* p)
 		};
 	}
 
-	// Number literal (integer or decimal, avoiding consuming '..' range operator)
 	if (isdigit((unsigned char)c))
 	{
 		while (isdigit((unsigned char)scene_lexer_peek(p)))
@@ -387,7 +343,7 @@ static SceneToken scene_lexer_next(SceneParser* p)
 		}
 		if (scene_lexer_peek(p) == '.' && isdigit((unsigned char)scene_lexer_peek_next(p)))
 		{
-			scene_lexer_advance_char(p); // '.'
+			scene_lexer_advance_char(p);
 			while (isdigit((unsigned char)scene_lexer_peek(p)))
 			{
 				scene_lexer_advance_char(p);
@@ -402,10 +358,9 @@ static SceneToken scene_lexer_next(SceneParser* p)
 		};
 	}
 
-	// String literal
 	if (c == '"')
 	{
-		scene_lexer_advance_char(p); // opening quote
+		scene_lexer_advance_char(p);
 		while (scene_lexer_peek(p) != '\0' && scene_lexer_peek(p) != '"')
 		{
 			if (scene_lexer_peek(p) == '\n')
@@ -425,7 +380,7 @@ static SceneToken scene_lexer_next(SceneParser* p)
 			scene_parser_error(p, line, col, "unterminated string literal");
 			return (SceneToken){ .kind = SCENE_TOK_ERROR, .start = start, .line = line, .col = col };
 		}
-		scene_lexer_advance_char(p); // closing quote
+		scene_lexer_advance_char(p);
 		return (SceneToken){
 			.kind = SCENE_TOK_STRING,
 			.start = start,
@@ -435,7 +390,6 @@ static SceneToken scene_lexer_next(SceneParser* p)
 		};
 	}
 
-	// Two-character and single-character tokens
 	scene_lexer_advance_char(p);
 	SceneTokenKind kind = SCENE_TOK_ERROR;
 	switch (c)
@@ -449,40 +403,12 @@ static SceneToken scene_lexer_next(SceneParser* p)
 		case ',': kind = SCENE_TOK_COMMA; break;
 		case ':': kind = SCENE_TOK_COLON; break;
 		case ';': kind = SCENE_TOK_SEMI; break;
-		case '?': kind = SCENE_TOK_QUESTION; break;
+		case '.': kind = SCENE_TOK_DOT; break;
 		case '+': kind = SCENE_TOK_PLUS; break;
 		case '-': kind = SCENE_TOK_MINUS; break;
 		case '*': kind = SCENE_TOK_STAR; break;
 		case '/': kind = SCENE_TOK_SLASH; break;
-		case '%': kind = SCENE_TOK_PERCENT; break;
-		case '.':
-			if (scene_lexer_peek(p) == '.') { scene_lexer_advance_char(p); kind = SCENE_TOK_DOTDOT; }
-			else { kind = SCENE_TOK_DOT; }
-			break;
-		case '=':
-			if (scene_lexer_peek(p) == '=') { scene_lexer_advance_char(p); kind = SCENE_TOK_EQ; }
-			else { kind = SCENE_TOK_ASSIGN; }
-			break;
-		case '!':
-			if (scene_lexer_peek(p) == '=') { scene_lexer_advance_char(p); kind = SCENE_TOK_NEQ; }
-			else { kind = SCENE_TOK_NOT; }
-			break;
-		case '<':
-			if (scene_lexer_peek(p) == '=') { scene_lexer_advance_char(p); kind = SCENE_TOK_LE; }
-			else { kind = SCENE_TOK_LT; }
-			break;
-		case '>':
-			if (scene_lexer_peek(p) == '=') { scene_lexer_advance_char(p); kind = SCENE_TOK_GE; }
-			else { kind = SCENE_TOK_GT; }
-			break;
-		case '&':
-			if (scene_lexer_peek(p) == '&') { scene_lexer_advance_char(p); kind = SCENE_TOK_AND; }
-			else { scene_parser_error(p, line, col, "unexpected character '&' (did you mean '&&'?)"); }
-			break;
-		case '|':
-			if (scene_lexer_peek(p) == '|') { scene_lexer_advance_char(p); kind = SCENE_TOK_OR; }
-			else { scene_parser_error(p, line, col, "unexpected character '|' (did you mean '||'?)"); }
-			break;
+		case '=': kind = SCENE_TOK_ASSIGN; break;
 		default:
 			scene_parser_error(p, line, col, "unexpected character '%c'", c);
 			break;
@@ -530,27 +456,17 @@ static real scene_parse_real_literal(const char* text, size_t len)
 	{
 		if (text[i] == '.') { is_integer = false; break; }
 	}
-	char stack_buf[64];
-	char* buf = stack_buf;
-	if (len >= sizeof(stack_buf))
-	{
-		len = sizeof(stack_buf) - 1;
-	}
+	char buf[64];
+	if (len >= sizeof(buf)) { len = sizeof(buf) - 1; }
 	memcpy(buf, text, len);
 	buf[len] = '\0';
 
-	if (is_integer)
-	{
-		i64 v = strtoll(buf, NULL, 10);
-		return real_from_i64(v);
-	}
-	f64 v = strtod(buf, NULL);
-	return real_from_f64(v);
+	if (is_integer) { return real_from_i64(strtoll(buf, NULL, 10)); }
+	return real_from_f64(strtod(buf, NULL));
 }
 
 static char* scene_unescape_string(Arena* arena, const char* raw, size_t raw_len)
 {
-	// raw includes leading and trailing quotes
 	assert(raw_len >= 2);
 	const char* inner = raw + 1;
 	const size_t inner_len = raw_len - 2;
@@ -580,10 +496,7 @@ static char* scene_unescape_string(Arena* arena, const char* raw, size_t raw_len
 	return out;
 }
 
-// Forward declarations
 static SceneExpr* scene_parse_expr(SceneParser* p);
-static SceneStmt* scene_parse_stmt(SceneParser* p);
-static SceneStmt* scene_parse_block(SceneParser* p);
 
 static SceneExpr* scene_make_expr(SceneParser* p, SceneExprKind kind, i32 line, i32 col)
 {
@@ -621,7 +534,6 @@ static SceneField* scene_parse_field_list(SceneParser* p)
 			if (p->has_error) { return NULL; }
 		}
 
-		// Optional separator
 		if (!scene_parser_match(p, SCENE_TOK_COMMA))
 		{
 			scene_parser_match(p, SCENE_TOK_SEMI);
@@ -740,15 +652,14 @@ static SceneExpr* scene_parse_primary(SceneParser* p)
 			*tail = node;
 			tail = &node->next;
 			count++;
-
 			if (!scene_parser_match(p, SCENE_TOK_COMMA)) { break; }
 		}
 		p->depth--;
 
 		if (!scene_parser_expect(p, SCENE_TOK_RBRACKET, "']'")) { return NULL; }
-		SceneExpr* e = scene_make_expr(p, SCENE_EXPR_LIST, line, col);
-		e->list.items = head;
-		e->list.count = count;
+		SceneExpr* e = scene_make_expr(p, SCENE_EXPR_POINT_LIST, line, col);
+		e->point_list.items = head;
+		e->point_list.count = count;
 		return e;
 	}
 
@@ -780,7 +691,6 @@ static SceneExpr* scene_parse_postfix(SceneParser* p)
 				*tail = node;
 				tail = &node->next;
 				arg_count++;
-
 				if (!scene_parser_match(p, SCENE_TOK_COMMA)) { break; }
 			}
 			p->depth--;
@@ -791,19 +701,6 @@ static SceneExpr* scene_parse_postfix(SceneParser* p)
 			call->call.args = head;
 			call->call.arg_count = arg_count;
 			expr = call;
-		}
-		else if (scene_parser_match(p, SCENE_TOK_LBRACKET))
-		{
-			const i32 line = p->previous.line;
-			const i32 col = p->previous.col;
-			p->depth++;
-			SceneExpr* index_expr = scene_parse_expr(p);
-			p->depth--;
-			if (!scene_parser_expect(p, SCENE_TOK_RBRACKET, "']' after index")) { return NULL; }
-			SceneExpr* idx = scene_make_expr(p, SCENE_EXPR_INDEX, line, col);
-			idx->index.target = expr;
-			idx->index.index = index_expr;
-			expr = idx;
 		}
 		else if (scene_parser_match(p, SCENE_TOK_DOT))
 		{
@@ -825,7 +722,7 @@ static SceneExpr* scene_parse_postfix(SceneParser* p)
 
 static SceneExpr* scene_parse_unary(SceneParser* p)
 {
-	if (scene_parser_match(p, SCENE_TOK_MINUS) || scene_parser_match(p, SCENE_TOK_NOT))
+	if (scene_parser_match(p, SCENE_TOK_MINUS))
 	{
 		const SceneToken op = p->previous;
 		p->depth++;
@@ -843,8 +740,7 @@ static SceneExpr* scene_parse_unary(SceneParser* p)
 static SceneExpr* scene_parse_multiplicative(SceneParser* p)
 {
 	SceneExpr* left = scene_parse_unary(p);
-	while (!p->has_error && (scene_parser_match(p, SCENE_TOK_STAR) ||
-		scene_parser_match(p, SCENE_TOK_SLASH) || scene_parser_match(p, SCENE_TOK_PERCENT)))
+	while (!p->has_error && (scene_parser_match(p, SCENE_TOK_STAR) || scene_parser_match(p, SCENE_TOK_SLASH)))
 	{
 		const SceneToken op = p->previous;
 		SceneExpr* right = scene_parse_unary(p);
@@ -858,7 +754,7 @@ static SceneExpr* scene_parse_multiplicative(SceneParser* p)
 	return left;
 }
 
-static SceneExpr* scene_parse_additive(SceneParser* p)
+static SceneExpr* scene_parse_expr(SceneParser* p)
 {
 	SceneExpr* left = scene_parse_multiplicative(p);
 	while (!p->has_error && (scene_parser_match(p, SCENE_TOK_PLUS) || scene_parser_match(p, SCENE_TOK_MINUS)))
@@ -875,96 +771,6 @@ static SceneExpr* scene_parse_additive(SceneParser* p)
 	return left;
 }
 
-static SceneExpr* scene_parse_compare(SceneParser* p)
-{
-	SceneExpr* left = scene_parse_additive(p);
-	while (!p->has_error && (scene_parser_match(p, SCENE_TOK_LT) || scene_parser_match(p, SCENE_TOK_LE) ||
-		scene_parser_match(p, SCENE_TOK_GT) || scene_parser_match(p, SCENE_TOK_GE)))
-	{
-		const SceneToken op = p->previous;
-		SceneExpr* right = scene_parse_additive(p);
-		if (p->has_error) { return NULL; }
-		SceneExpr* bin = scene_make_expr(p, SCENE_EXPR_BINARY, op.line, op.col);
-		bin->binary.op = op.kind;
-		bin->binary.left = left;
-		bin->binary.right = right;
-		left = bin;
-	}
-	return left;
-}
-
-static SceneExpr* scene_parse_equality(SceneParser* p)
-{
-	SceneExpr* left = scene_parse_compare(p);
-	while (!p->has_error && (scene_parser_match(p, SCENE_TOK_EQ) || scene_parser_match(p, SCENE_TOK_NEQ)))
-	{
-		const SceneToken op = p->previous;
-		SceneExpr* right = scene_parse_compare(p);
-		if (p->has_error) { return NULL; }
-		SceneExpr* bin = scene_make_expr(p, SCENE_EXPR_BINARY, op.line, op.col);
-		bin->binary.op = op.kind;
-		bin->binary.left = left;
-		bin->binary.right = right;
-		left = bin;
-	}
-	return left;
-}
-
-static SceneExpr* scene_parse_logic_and(SceneParser* p)
-{
-	SceneExpr* left = scene_parse_equality(p);
-	while (!p->has_error && scene_parser_match(p, SCENE_TOK_AND))
-	{
-		const SceneToken op = p->previous;
-		SceneExpr* right = scene_parse_equality(p);
-		if (p->has_error) { return NULL; }
-		SceneExpr* bin = scene_make_expr(p, SCENE_EXPR_BINARY, op.line, op.col);
-		bin->binary.op = op.kind;
-		bin->binary.left = left;
-		bin->binary.right = right;
-		left = bin;
-	}
-	return left;
-}
-
-static SceneExpr* scene_parse_logic_or(SceneParser* p)
-{
-	SceneExpr* left = scene_parse_logic_and(p);
-	while (!p->has_error && scene_parser_match(p, SCENE_TOK_OR))
-	{
-		const SceneToken op = p->previous;
-		SceneExpr* right = scene_parse_logic_and(p);
-		if (p->has_error) { return NULL; }
-		SceneExpr* bin = scene_make_expr(p, SCENE_EXPR_BINARY, op.line, op.col);
-		bin->binary.op = op.kind;
-		bin->binary.left = left;
-		bin->binary.right = right;
-		left = bin;
-	}
-	return left;
-}
-
-static SceneExpr* scene_parse_expr(SceneParser* p)
-{
-	SceneExpr* cond = scene_parse_logic_or(p);
-	if (!p->has_error && scene_parser_match(p, SCENE_TOK_QUESTION))
-	{
-		const SceneToken q = p->previous;
-		p->depth++;
-		SceneExpr* then_expr = scene_parse_expr(p);
-		if (!scene_parser_expect(p, SCENE_TOK_COLON, "':' in ternary expression")) { p->depth--; return NULL; }
-		SceneExpr* else_expr = scene_parse_expr(p);
-		p->depth--;
-		if (p->has_error) { return NULL; }
-		SceneExpr* tern = scene_make_expr(p, SCENE_EXPR_TERNARY, q.line, q.col);
-		tern->ternary.cond = cond;
-		tern->ternary.then_expr = then_expr;
-		tern->ternary.else_expr = else_expr;
-		return tern;
-	}
-	return cond;
-}
-
 // ---- Statement Parsing ---- //
 
 static SceneStmt* scene_make_stmt(SceneParser* p, SceneStmtKind kind, i32 line, i32 col)
@@ -973,55 +779,6 @@ static SceneStmt* scene_make_stmt(SceneParser* p, SceneStmtKind kind, i32 line, 
 	s->kind = kind;
 	s->line = line;
 	s->col = col;
-	return s;
-}
-
-static SceneStmt* scene_parse_block(SceneParser* p)
-{
-	if (!scene_parser_expect(p, SCENE_TOK_LBRACE, "'{' to start block")) { return NULL; }
-	SceneStmt* head = NULL;
-	SceneStmt** tail = &head;
-	p->depth++;
-	while (!p->has_error && !scene_parser_check(p, SCENE_TOK_RBRACE) && !scene_parser_check(p, SCENE_TOK_EOF))
-	{
-		SceneStmt* s = scene_parse_stmt(p);
-		if (p->has_error) { p->depth--; return NULL; }
-		if (s)
-		{
-			*tail = s;
-			tail = &s->next;
-		}
-	}
-	p->depth--;
-	if (!scene_parser_expect(p, SCENE_TOK_RBRACE, "'}' to end block")) { return NULL; }
-	return head;
-}
-
-static SceneStmt* scene_parse_if_stmt(SceneParser* p)
-{
-	const i32 line = p->previous.line;
-	const i32 col = p->previous.col;
-	SceneExpr* cond = scene_parse_expr(p);
-	if (p->has_error) { return NULL; }
-	SceneStmt* then_body = scene_parse_block(p);
-	if (p->has_error) { return NULL; }
-	SceneStmt* else_body = NULL;
-	if (scene_parser_match(p, SCENE_TOK_KW_ELSE))
-	{
-		if (scene_parser_match(p, SCENE_TOK_KW_IF))
-		{
-			else_body = scene_parse_if_stmt(p);
-		}
-		else
-		{
-			else_body = scene_parse_block(p);
-		}
-		if (p->has_error) { return NULL; }
-	}
-	SceneStmt* s = scene_make_stmt(p, SCENE_STMT_IF, line, col);
-	s->if_stmt.cond = cond;
-	s->if_stmt.then_body = then_body;
-	s->if_stmt.else_body = else_body;
 	return s;
 }
 
@@ -1045,95 +802,15 @@ static SceneStmt* scene_parse_stmt(SceneParser* p)
 	{
 		const i32 line = p->previous.line;
 		const i32 col = p->previous.col;
-		if (!scene_parser_expect(p, SCENE_TOK_IDENT, "variable name after 'let'")) { return NULL; }
+		if (!scene_parser_expect(p, SCENE_TOK_IDENT, "constant name after 'let'")) { return NULL; }
 		const char* name = scene_arena_strndup(p->arena, p->previous.start, p->previous.length);
-		if (!scene_parser_expect(p, SCENE_TOK_ASSIGN, "'=' after variable name")) { return NULL; }
+		if (!scene_parser_expect(p, SCENE_TOK_ASSIGN, "'=' after constant name")) { return NULL; }
 		SceneExpr* value = scene_parse_expr(p);
 		if (p->has_error) { return NULL; }
 		scene_parser_match(p, SCENE_TOK_SEMI);
 		SceneStmt* s = scene_make_stmt(p, SCENE_STMT_LET, line, col);
 		s->let_stmt.name = name;
 		s->let_stmt.value = value;
-		return s;
-	}
-
-	if (scene_parser_match(p, SCENE_TOK_KW_FOR))
-	{
-		const i32 line = p->previous.line;
-		const i32 col = p->previous.col;
-		if (!scene_parser_expect(p, SCENE_TOK_IDENT, "loop variable name after 'for'")) { return NULL; }
-		const char* var_name = scene_arena_strndup(p->arena, p->previous.start, p->previous.length);
-		if (!scene_parser_expect(p, SCENE_TOK_KW_IN, "'in' after loop variable")) { return NULL; }
-		SceneExpr* first_expr = scene_parse_expr(p);
-		if (p->has_error) { return NULL; }
-
-		if (scene_parser_match(p, SCENE_TOK_DOTDOT))
-		{
-			SceneExpr* end_expr = scene_parse_expr(p);
-			if (p->has_error) { return NULL; }
-			SceneExpr* step_expr = NULL;
-			if (scene_parser_match(p, SCENE_TOK_KW_STEP))
-			{
-				step_expr = scene_parse_expr(p);
-				if (p->has_error) { return NULL; }
-			}
-			SceneStmt* body = scene_parse_block(p);
-			if (p->has_error) { return NULL; }
-			SceneStmt* s = scene_make_stmt(p, SCENE_STMT_FOR_RANGE, line, col);
-			s->for_range.var_name = var_name;
-			s->for_range.start = first_expr;
-			s->for_range.end = end_expr;
-			s->for_range.step = step_expr;
-			s->for_range.body = body;
-			return s;
-		}
-		else
-		{
-			SceneStmt* body = scene_parse_block(p);
-			if (p->has_error) { return NULL; }
-			SceneStmt* s = scene_make_stmt(p, SCENE_STMT_FOR_LIST, line, col);
-			s->for_list.var_name = var_name;
-			s->for_list.iterable = first_expr;
-			s->for_list.body = body;
-			return s;
-		}
-	}
-
-	if (scene_parser_match(p, SCENE_TOK_KW_IF))
-	{
-		return scene_parse_if_stmt(p);
-	}
-
-	if (scene_parser_match(p, SCENE_TOK_KW_DEF))
-	{
-		const i32 line = p->previous.line;
-		const i32 col = p->previous.col;
-		if (!scene_parser_expect(p, SCENE_TOK_IDENT, "template name after 'def'")) { return NULL; }
-		const char* name = scene_arena_strndup(p->arena, p->previous.start, p->previous.length);
-		if (!scene_parser_expect(p, SCENE_TOK_LPAREN, "'(' after template name")) { return NULL; }
-
-		SceneIdentListNode* head = NULL;
-		SceneIdentListNode** tail = &head;
-		i32 param_count = 0;
-		while (!p->has_error && !scene_parser_check(p, SCENE_TOK_RPAREN) && !scene_parser_check(p, SCENE_TOK_EOF))
-		{
-			if (!scene_parser_expect(p, SCENE_TOK_IDENT, "parameter name")) { return NULL; }
-			SceneIdentListNode* node = (SceneIdentListNode*)scene_arena_alloc(p->arena, sizeof(SceneIdentListNode));
-			node->name = scene_arena_strndup(p->arena, p->previous.start, p->previous.length);
-			*tail = node;
-			tail = &node->next;
-			param_count++;
-			if (!scene_parser_match(p, SCENE_TOK_COMMA)) { break; }
-		}
-		if (!scene_parser_expect(p, SCENE_TOK_RPAREN, "')' after parameter list")) { return NULL; }
-
-		SceneStmt* body = scene_parse_block(p);
-		if (p->has_error) { return NULL; }
-		SceneStmt* s = scene_make_stmt(p, SCENE_STMT_DEF, line, col);
-		s->def_stmt.name = name;
-		s->def_stmt.params = head;
-		s->def_stmt.param_count = param_count;
-		s->def_stmt.body = body;
 		return s;
 	}
 
@@ -1152,7 +829,6 @@ static SceneStmt* scene_parse_stmt(SceneParser* p)
 		return s;
 	}
 
-	// Expression statement (e.g. `entity ... { ... }`, `box_chain(...)`, `push(...)`)
 	const i32 line = p->current.line;
 	const i32 col = p->current.col;
 	SceneExpr* expr = scene_parse_expr(p);

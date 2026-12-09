@@ -2161,6 +2161,24 @@ void physics_scene_reset(PhysicsScene* scene)
 	}
 }
 
+static void physics_scene_update_initial_motion(PhysicsScene* scene, const PhysicsBody* body)
+{
+	if (!scene || !body) { return; }
+	for (i32 i = 0; i < sb_count(scene->bodies); ++i)
+	{
+		if (scene->bodies[i] == body)
+		{
+			scene->initial_motion[i] = (PhysicsBodyMotion){
+				.position = body->position,
+				.orientation = body->orientation,
+				.linear_velocity = body->linear_velocity,
+				.angular_velocity = body->angular_velocity,
+			};
+			return;
+		}
+	}
+}
+
 void physics_scene_add_constraint(PhysicsScene* in_physics_scene, PhysicsConstraint* in_constraint)
 {
 	PhysicsConstraint joint = *in_constraint;

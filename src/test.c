@@ -14,6 +14,8 @@
 #include "file_helpers.h"
 #include "truetype.h"
 #include "scene/scene_eval.h"
+#include "scene/scene_writer.h"
+#include "editor/gizmo_math.h"
 
 bool test_real_math();
 bool test_mat3_inverse();
@@ -59,6 +61,8 @@ bool test_ttf_slug_bands();
 bool test_scene_dsl_expressions_and_control_flow();
 bool test_scene_dsl_errors();
 bool test_scene_load_demo_file();
+bool test_picking_and_ray_math();
+bool test_gizmo_math();
 
 int main()
 {
@@ -107,6 +111,8 @@ int main()
 	success &= test_scene_dsl_expressions_and_control_flow();
 	success &= test_scene_dsl_errors();
 	success &= test_scene_load_demo_file();
+	success &= test_picking_and_ray_math();
+	success &= test_gizmo_math();
 
 
 	if (!success)
@@ -1822,24 +1828,24 @@ bool test_scene_dsl_expressions_and_control_flow()
 	const char* src =
 		"scene { seed: 42, sun_direction: vec3(0, 1, 0) }\n"
 		"let base_y = 2 + 3 * 4\n"
-		"def make_pair(origin, spacing) {\n"
-		"    let items = []\n"
-		"    for i in 0..4 step 2 {\n"
-		"        let b = entity {\n"
-		"            physics_body {\n"
-		"                pos: origin + vec3(i * spacing, base_y, 0)\n"
-		"                shape: box(vec3(1, 2, 3))\n"
-		"                inv_mass: (i == 0) ? 0 : 1\n"
-		"                color: (i % 4 == 0) ? vec3(1, 0, 0) : vec3(0, 1, 0)\n"
-		"            }\n"
-		"        }\n"
-		"        push(items, b)\n"
-		"    }\n"
-		"    if len(items) == 2 {\n"
-		"        constraint distance { a: items[0], b: items[1], pivot: pos_of(items[0]) }\n"
+		"entity pair_a {\n"
+		"    physics_body {\n"
+		"        pos: vec3(10, base_y, 0)\n"
+		"        shape: box(vec3(1, 2, 3))\n"
+		"        inv_mass: 0\n"
+		"        color: vec3(1, 0, 0)\n"
 		"    }\n"
 		"}\n"
-		"make_pair(vec3(10, 0, 0), 5)\n"
+		"entity pair_b {\n"
+		"    physics_body {\n"
+		"        pos: vec3(20, base_y, 0)\n"
+		"        shape: box(vec3(1, 2, 3))\n"
+		"        inv_mass: 1\n"
+		"        color: vec3(0, 1, 0)\n"
+		"    }\n"
+		"    array { count: vec3(2, 3, 1), offset: vec3(5, 6, 0), alt_color: vec3(0, 0, 1) }\n"
+		"}\n"
+		"constraint distance { a: pair_a, b: pair_b, pivot: pos_of(pair_a) }\n"
 		"entity root {\n"
 		"    transform { pos: vec3(1, 2, 3), rot: quat_axis_angle(vec3(0, 1, 0), 90), scale: 2 }\n"
 		"}\n"
@@ -1847,14 +1853,10 @@ bool test_scene_dsl_expressions_and_control_flow()
 		"    transform { pos: vec3(0, 5, 0), parent: root, ignore_rotation: true }\n"
 		"    camera { fov: 75 }\n"
 		"}\n"
-		"for side in [-1, 1] {\n"
-		"    entity {\n"
-		"        physics_body {\n"
-		"            pos: local_to_world(root, vec3(side * 10, 0, 0))\n"
-		"            shape: sphere(2.5)\n"
-		"            mass: 2\n"
-		"        }\n"
-		"    }\n"
+		"entity crowd {\n"
+		"    transform { pos: local_to_world(root, vec3(10, 0, 0)) }\n"
+		"    animated_model { path: \"data/meshes/cesium_man.glb\", cast_shadows: false }\n"
+		"    scatter { count: 25, bounds: vec3(50, 10, 50), seed: 99, anim_rate_range: vec2(0.5, 2) }\n"
 		"}\n";
 
 	SceneData data = {0};
@@ -1865,35 +1867,39 @@ bool test_scene_dsl_expressions_and_control_flow()
 	assert(data.has_sun_direction);
 	assert(vec3_nearly_equal(data.sun_direction, vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO)));
 	assert(data.seed == 42);
-	assert(sb_count(data.entities) == 6);
+	assert(sb_count(data.entities) == 5);
 	assert(sb_count(data.constraints) == 1);
 
-	// Check pair bodies from def + for step + ternary + precedence (base_y = 14)
 	assert(vec3_nearly_equal(data.entities[0].physics_body.position, vec3_new(REAL_INT(10), REAL_INT(14), REAL_ZERO)));
-	assert(real_eq(data.entities[0].physics_body.inverse_mass, REAL_ZERO));
-	assert(data.entities[0].physics_body.debug_color.x > 0.9f);
+	assert(data.entities[1].has_array);
+	assert(data.entities[1].array.count_x == 2 && data.entities[1].array.count_y == 3 && data.entities[1].array.count_z == 1);
+	assert(data.entities[1].array.has_alt_color && data.entities[1].array.alt_color.z > 0.9f);
 
-	assert(vec3_nearly_equal(data.entities[1].physics_body.position, vec3_new(REAL_INT(20), REAL_INT(14), REAL_ZERO)));
-	assert(real_eq(data.entities[1].physics_body.inverse_mass, REAL_ONE));
-	assert(data.entities[1].physics_body.debug_color.y > 0.9f);
-
-	assert(data.constraints[0].type == PHYSICS_CONSTRAINT_TYPE_DISTANCE);
-	assert(data.constraints[0].entity_a == 0 && data.constraints[0].entity_b == 1);
-	assert(vec3_nearly_equal(data.constraints[0].pivot, vec3_new(REAL_INT(10), REAL_INT(14), REAL_ZERO)));
-
-	// Check named hierarchy
 	const i64 root_idx = scene_data_find_entity(&data, "root");
 	const i64 child_idx = scene_data_find_entity(&data, "child");
-	assert(root_idx == 2 && child_idx == 3);
+	const i64 crowd_idx = scene_data_find_entity(&data, "crowd");
+	assert(root_idx == 2 && child_idx == 3 && crowd_idx == 4);
 	assert(data.entities[child_idx].transform.parent_entity == root_idx);
 	assert(data.entities[child_idx].transform.ignore_rotation);
 	assert(data.entities[child_idx].has_camera && data.entities[child_idx].camera.fov == 75.0f);
+	assert(vec3_nearly_equal(data.entities[crowd_idx].transform.trs.translation, vec3_new(REAL_INT(1), REAL_INT(2), REAL_INT(-7))));
+	assert(data.entities[crowd_idx].has_scatter && data.entities[crowd_idx].scatter.count == 25);
+	assert(data.entities[crowd_idx].scatter.seed == 99);
 
-	// Check mass -> inv_mass conversion and local_to_world rotation (90 deg around Y maps +X to -Z)
-	assert(real_nearly_equal(data.entities[4].physics_body.inverse_mass, REAL_HALF));
-	assert(vec3_nearly_equal(data.entities[4].physics_body.position, vec3_new(REAL_INT(1), REAL_INT(2), REAL_INT(13))));
-	assert(vec3_nearly_equal(data.entities[5].physics_body.position, vec3_new(REAL_INT(1), REAL_INT(2), REAL_INT(-7))));
+	// Round-trip save via scene_write_data_file and reload
+	const char* tmp_path = "/tmp/c_game_test_roundtrip.scene";
+	assert(scene_write_data_file(tmp_path, &data, err, sizeof(err)));
+	SceneData reloaded = {0};
+	const bool reload_ok = scene_parse_and_eval_file(tmp_path, &reloaded, err, sizeof(err));
+	if (!reload_ok) { printf("FAILED reload (%s)\n", err); return false; }
+	assert(sb_count(reloaded.entities) == sb_count(data.entities));
+	assert(sb_count(reloaded.constraints) == sb_count(data.constraints));
+	assert(reloaded.entities[1].has_array && reloaded.entities[1].array.count_y == 3);
+	assert(reloaded.entities[4].has_scatter && reloaded.entities[4].scatter.count == 25);
+	assert(vec3_nearly_equal(reloaded.entities[4].transform.trs.translation, data.entities[4].transform.trs.translation));
+	remove(tmp_path);
 
+	scene_data_destroy(&reloaded);
 	scene_data_destroy(&data);
 	assert(get_allocated_memory() == mem_before);
 
@@ -1909,8 +1915,9 @@ bool test_scene_dsl_errors()
 	const char* bad_cases[] = {
 		"let x = 1 / 0",
 		"let x = undefined_var",
-		"for i in 0..10 step 0 { }",
+		"for i in 0..10 { }",
 		"entity dup {} entity dup {}",
+		"entity { array { count: 2 } scatter { count: 2 } }",
 		"entity { physics_body { pos: vec3(0, 0, 0) } }",
 		"entity { unknown_comp {} }",
 		"entity { transform { pos: 123 } }",
@@ -1945,11 +1952,22 @@ bool test_scene_load_demo_file()
 	const bool ok = scene_parse_and_eval_file("data/scenes/demo.scene", &data, err, sizeof(err));
 	if (!ok) { printf("FAILED (%s)\n", err); return false; }
 
-	// 18 drop grid + 1 red box + 1 floor + 64 stack + 8 chains + 2 shoulder + 10 ragdoll
-	// + 3 motor + 2 platform + 2 convex + 8 character + 1000 crowd = 1119
-	assert(sb_count(data.entities) == 1119);
+	// Pure declarative authored entities (array & scatter expand at instantiation time):
+	// 3 drop_grid + 2 red/floor + 1 box_stack + 8 chains + 2 shoulder + 10 ragdoll
+	// + 3 motor + 2 platform + 2 convex + 8 character + 1 cesium_crowd = 42
+	assert(sb_count(data.entities) == 42);
 	// 3 unlocked chain + 5 locked chain + 1 shoulder + 9 ragdoll + 1 motor = 19
 	assert(sb_count(data.constraints) == 19);
+
+	// Verify array & scatter components on templates
+	const i64 drop_grid = scene_data_find_entity(&data, "drop_grid");
+	const i64 box_stack = scene_data_find_entity(&data, "box_stack");
+	const i64 cesium_crowd = scene_data_find_entity(&data, "cesium_crowd");
+	assert(drop_grid >= 0 && box_stack >= 0 && cesium_crowd >= 0);
+	assert(data.entities[drop_grid].has_array && data.entities[drop_grid].array.count_x == 3 && data.entities[drop_grid].array.count_z == 3);
+	assert(data.entities[box_stack].has_array && data.entities[box_stack].array.count_x == 4 && data.entities[box_stack].array.count_y == 4 && data.entities[box_stack].array.count_z == 4);
+	assert(data.entities[box_stack].array.has_alt_color);
+	assert(data.entities[cesium_crowd].has_scatter && data.entities[cesium_crowd].scatter.count == 1000);
 
 	// Verify locked box chain constraint order: root hinge comes after outer distance+orientation constraints.
 	assert(data.constraints[3].type == PHYSICS_CONSTRAINT_TYPE_DISTANCE);
@@ -1975,6 +1993,17 @@ bool test_scene_load_demo_file()
 	assert(data.entities[main_camera].transform.parent_entity == camera_root);
 	assert(data.entities[main_camera].has_camera);
 
+	// Round-trip save demo.scene and reload to confirm lossless serialization
+	const char* tmp_demo = "/tmp/c_game_test_demo_saved.scene";
+	assert(scene_write_data_file(tmp_demo, &data, err, sizeof(err)));
+	SceneData demo_reloaded = {0};
+	const bool demo_reload_ok = scene_parse_and_eval_file(tmp_demo, &demo_reloaded, err, sizeof(err));
+	if (!demo_reload_ok) { printf("FAILED demo roundtrip (%s)\n", err); return false; }
+	assert(sb_count(demo_reloaded.entities) == sb_count(data.entities));
+	assert(sb_count(demo_reloaded.constraints) == sb_count(data.constraints));
+	remove(tmp_demo);
+	scene_data_destroy(&demo_reloaded);
+
 	// Populate a headless PhysicsScene from demo.scene and step it to verify all shapes and joints.
 	PhysicsScene physics = {0};
 	physics_scene_init(&physics);
@@ -1995,7 +2024,7 @@ bool test_scene_load_demo_file()
 		const SceneConstraintDesc* c = &data.constraints[i];
 		scene_add_constraint_to_physics_scene(&physics, c, bodies[c->entity_a], bodies[c->entity_b]);
 	}
-	assert(sb_count(physics.bodies) == 112); // 111 physics demos + 1 player collider
+	assert(sb_count(physics.bodies) == 33);
 	assert(sb_count(physics.constraints) == 19);
 
 	for (i32 step = 0; step < 10; ++step)
@@ -2020,6 +2049,130 @@ bool test_scene_load_demo_file()
 	scene_data_destroy(&minimal);
 
 	assert(get_allocated_memory() == mem_before);
+
+	printf("PASSED\n");
+	return true;
+}
+
+bool test_picking_and_ray_math()
+{
+	printf("  test_picking_and_ray_math... ");
+
+	const i64 mem_before = get_allocated_memory();
+
+	// Center pixel ray points straight along camera forward (-Z).
+	const Vec3 cam_pos = vec3_new(REAL_ZERO, REAL_ZERO, REAL_INT(100));
+	const Vec3 cam_fwd = vec3_new(REAL_ZERO, REAL_ZERO, REAL_NEG_ONE);
+	const Vec3 cam_up = vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO);
+	const Ray center_ray = ray_from_screen(cam_pos, cam_fwd, cam_up, 60.0f,
+		REAL_INT(640), REAL_INT(360), REAL_INT(1280), REAL_INT(720));
+	assert(vec3_nearly_equal(center_ray.origin, cam_pos));
+	assert(vec3_nearly_equal(center_ray.dir, cam_fwd));
+
+	// Right-top pixel ray has positive X and positive Y components.
+	const Ray rt_ray = ray_from_screen(cam_pos, cam_fwd, cam_up, 60.0f,
+		REAL_INT(1280), REAL_ZERO, REAL_INT(1280), REAL_INT(720));
+	assert(real_gt(rt_ray.dir.x, REAL_ZERO) && real_gt(rt_ray.dir.y, REAL_ZERO) && real_lt(rt_ray.dir.z, REAL_ZERO));
+
+	// Sphere hit & miss
+	real t = REAL_ZERO;
+	assert(ray_intersect_sphere(center_ray, vec3_zero, REAL_INT(10), &t));
+	assert(real_nearly_equal(t, REAL_INT(90)));
+	assert(!ray_intersect_sphere(center_ray, vec3_new(REAL_INT(25), REAL_ZERO, REAL_ZERO), REAL_INT(10), &t));
+
+	// Rotated OBB hit
+	const Quat rot45 = quat_new(vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO), degrees_to_radians(REAL_INT(45)));
+	assert(ray_intersect_obb(center_ray, vec3_zero, rot45,
+		vec3_new(REAL_INT(-5), REAL_INT(-5), REAL_INT(-5)),
+		vec3_new(REAL_INT(5), REAL_INT(5), REAL_INT(5)), &t));
+	// Corner of a 5x5x5 box rotated 45 deg extends sqrt(2)*5 ≈ 7.071 toward +Z -> t ≈ 92.929
+	assert(real_lt(real_abs(real_sub(t, real_sub(REAL_INT(100), real_mul(REAL_INT(5), real_sqrt(REAL_TWO))))), REAL(0.05)));
+
+	// Transformed AABB hit (scaled by 2)
+	const TRS trs = {
+		.scale = vec3_new(REAL_TWO, REAL_TWO, REAL_TWO),
+		.rotation = quat_identity,
+		.translation = vec3_new(REAL_ZERO, REAL_ZERO, REAL_ZERO),
+	};
+	assert(ray_intersect_transformed_aabb(center_ray, trs,
+		vec3_new(REAL_INT(-3), REAL_INT(-3), REAL_INT(-3)),
+		vec3_new(REAL_INT(3), REAL_INT(3), REAL_INT(3)), &t));
+	assert(real_nearly_equal(t, REAL_INT(94)));
+
+	// PhysicsBody shape scaling (box, sphere, convex)
+	PhysicsBody box_body = {
+		.shape = { .type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(5), REAL_INT(5), REAL_INT(5))) },
+	};
+	physics_body_set_box_half_extents(&box_body, vec3_new(REAL_INT(10), REAL_INT(2), REAL_INT(5)));
+	const Vec3 ext = bounds_get_half_extents(&box_body.shape.box.bounds);
+	assert(vec3_nearly_equal(ext, vec3_new(REAL_INT(10), REAL_INT(2), REAL_INT(5))));
+
+	const Vec3 tet_pts[] = {
+		vec3_new(REAL_INT(5), REAL_ZERO, REAL_INT(-5)),
+		vec3_new(REAL_INT(-5), REAL_ZERO, REAL_INT(-5)),
+		vec3_new(REAL_ZERO, REAL_INT(5), REAL_INT(5)),
+		vec3_new(REAL_ZERO, REAL_INT(-5), REAL_INT(5)),
+	};
+	PhysicsBody convex_body = {
+		.shape = { .type = SHAPE_TYPE_CONVEX, .convex = convex_shape_create(tet_pts, 4) },
+	};
+	physics_body_scale_convex_from_points(&convex_body, tet_pts, 4, vec3_new(REAL_TWO, REAL_TWO, REAL_TWO));
+	assert(real_nearly_equal(convex_body.shape.convex.bounds.max.x, REAL_INT(10)));
+	convex_hull_destroy(&convex_body.shape.convex.hull);
+
+	assert(get_allocated_memory() == mem_before);
+	printf("PASSED\n");
+	return true;
+}
+
+bool test_gizmo_math()
+{
+	printf("  test_gizmo_math... ");
+
+	const Vec3 origin = vec3_zero;
+	const Vec3 cam_pos = vec3_new(REAL_ZERO, REAL_INT(20), REAL_INT(100));
+	const Vec3 cam_fwd = vec3_normalize(vec3_sub(origin, cam_pos));
+	const Vec3 cam_up = vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO);
+
+	// Translate X axis hit & drag
+	const GizmoFrame trans_frame = gizmo_build_frame(origin, quat_identity, GIZMO_MODE_TRANSLATE, false, cam_pos, 60.0f);
+	const Vec3 x_mid = vec3_scale(trans_frame.axes[0], real_half(trans_frame.size));
+	const Ray hit_x = { .origin = cam_pos, .dir = vec3_normalize(vec3_sub(x_mid, cam_pos)) };
+	assert(gizmo_hit_test(hit_x, GIZMO_MODE_TRANSLATE, &trans_frame) == GIZMO_HANDLE_X);
+
+	GizmoDragState drag = {0};
+	assert(gizmo_drag_begin(&drag, hit_x, GIZMO_MODE_TRANSLATE, GIZMO_HANDLE_X, &trans_frame, cam_fwd, cam_up));
+	const Vec3 shifted_x = vec3_add(x_mid, vec3_new(REAL_INT(10), REAL_ZERO, REAL_ZERO));
+	const Ray drag_x = { .origin = cam_pos, .dir = vec3_normalize(vec3_sub(shifted_x, cam_pos)) };
+	const Vec3 delta_pos = gizmo_drag_compute_translation_delta(&drag, drag_x);
+	assert(vec3_nearly_equal(delta_pos, vec3_new(REAL_INT(10), REAL_ZERO, REAL_ZERO)));
+
+	// Rotate Y ring hit & +90 deg rotation around +Y (point at 45 deg in XZ plane -> -45 deg in XZ plane)
+	const GizmoFrame rot_frame = gizmo_build_frame(origin, quat_identity, GIZMO_MODE_ROTATE, false, cam_pos, 60.0f);
+	const real ring_r = real_mul(rot_frame.size, REAL(0.85));
+	const real diag = real_div(ring_r, real_sqrt(REAL_TWO));
+	const Vec3 ring_start_pt = vec3_new(diag, REAL_ZERO, diag);
+	const Vec3 ring_end_pt = vec3_new(diag, REAL_ZERO, real_neg(diag));
+	const Ray ray_rot_start = { .origin = cam_pos, .dir = vec3_normalize(vec3_sub(ring_start_pt, cam_pos)) };
+	const Ray ray_rot_end = { .origin = cam_pos, .dir = vec3_normalize(vec3_sub(ring_end_pt, cam_pos)) };
+	assert(gizmo_hit_test(ray_rot_start, GIZMO_MODE_ROTATE, &rot_frame) == GIZMO_HANDLE_Y);
+	assert(gizmo_drag_begin(&drag, ray_rot_start, GIZMO_MODE_ROTATE, GIZMO_HANDLE_Y, &rot_frame, cam_fwd, cam_up));
+	const Quat delta_rot = gizmo_drag_compute_rotation_delta(&drag, ray_rot_end);
+	const Vec3 rotated_x = quat_rotate_vec3(delta_rot, vec3_new(REAL_ONE, REAL_ZERO, REAL_ZERO));
+	assert(vec3_nearly_equal(rotated_x, vec3_new(REAL_ZERO, REAL_ZERO, REAL_NEG_ONE)));
+
+	// Scale center uniform handle & X handle
+	const GizmoFrame scale_frame = gizmo_build_frame(origin, quat_identity, GIZMO_MODE_SCALE, true, cam_pos, 60.0f);
+	const Ray ray_center = { .origin = cam_pos, .dir = cam_fwd };
+	assert(gizmo_hit_test(ray_center, GIZMO_MODE_SCALE, &scale_frame) == GIZMO_HANDLE_UNIFORM);
+	const Vec3 sx_mid = vec3_scale(scale_frame.axes[0], real_half(scale_frame.size));
+	const Ray ray_sx = { .origin = cam_pos, .dir = vec3_normalize(vec3_sub(sx_mid, cam_pos)) };
+	assert(gizmo_hit_test(ray_sx, GIZMO_MODE_SCALE, &scale_frame) == GIZMO_HANDLE_X);
+	assert(gizmo_drag_begin(&drag, ray_sx, GIZMO_MODE_SCALE, GIZMO_HANDLE_X, &scale_frame, cam_fwd, cam_up));
+	const Vec3 sx_doubled = vec3_add(sx_mid, vec3_scale(scale_frame.axes[0], scale_frame.size));
+	const Ray ray_sx2 = { .origin = cam_pos, .dir = vec3_normalize(vec3_sub(sx_doubled, cam_pos)) };
+	const Vec3 scale_factors = gizmo_drag_compute_scale_factors(&drag, ray_sx2);
+	assert(vec3_nearly_equal(scale_factors, vec3_new(REAL_TWO, REAL_ONE, REAL_ONE)));
 
 	printf("PASSED\n");
 	return true;

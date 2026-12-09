@@ -155,6 +155,7 @@ typedef struct GuiContext
 
     GuiStyle style;
     f32* dragged_slider;
+    bool mouse_captured;
     GuiFont default_font;
 } GuiContext;
 
@@ -250,6 +251,7 @@ void gui_begin_frame(GuiContext* const in_context, GuiFrameState frame_state)
     in_context->frame_state = frame_state;
 
     if (!in_context->prev_frame_state.mouse_buttons[0]) { in_context->dragged_slider = NULL; }
+    in_context->mouse_captured = false;
 
     // Clear old vertex + index buffer data
     // TODO: don't realloc these arrays each frame, need sb_reset that clears count but not capacity
@@ -381,8 +383,17 @@ static GuiRect gui_inset_x(GuiRect rect, f32 inset)
 static void gui_fill_rect(GuiContext* context, GuiRect rect, GpuVec4 color)
 {
     if (rect.size.x <= 0 || rect.size.y <= 0) { return; }
+    if (gui_rect_intersects_point(rect, context->frame_state.mouse_pos))
+    {
+        context->mouse_captured = true;
+    }
     rect = gui_rect_scale(rect, gui_inverse_screen_size(context));
     gui_draw_box(&context->draw_data, &rect, &color);
+}
+
+static bool gui_wants_mouse(const GuiContext* context)
+{
+    return context->mouse_captured || context->dragged_slider != NULL;
 }
 
 GpuVec2 recursive_bezier(const f32 t, const u32 num_points, const GpuVec2* in_points)
@@ -669,6 +680,7 @@ GuiClickState gui_make_button(
     const bool button_hovered = cursor_currently_overlaps;
 
     GuiClickState out_click_state = (!is_active || in_context->dragged_slider) ? GUI_RELEASED : button_clicked ? GUI_CLICKED : button_held ? GUI_HELD : button_hovered ? GUI_HOVERED : GUI_RELEASED;
+    if (out_click_state != GUI_RELEASED) { in_context->mouse_captured = true; }
 
     if (in_style_args)
     {
@@ -876,6 +888,36 @@ GuiClickState gui_window_button(GuiContext* const in_context, GuiWindow* const i
     return out_click_state;
 }
 
+static GuiClickState gui_window_button_highlighted(GuiContext* const in_context, GuiWindow* const in_window, const char* in_label, bool highlighted)
+{
+    GuiClickState out_click_state = GUI_RELEASED;
+    GuiRect button_rect;
+    if (gui_window_compute_control_rect(&in_context->style, in_window, &button_rect))
+    {
+        const bool should_allow_input = !in_window->is_resizing && !in_window->is_scrolling;
+        GuiButtonStyleArgs style = in_context->style.button;
+        if (highlighted)
+        {
+            style.released_color = in_context->style.button.held_color;
+            style.hovered_color = in_context->style.accent;
+        }
+        out_click_state = gui_make_button(in_context, in_label, &button_rect, &button_rect, &style, should_allow_input);
+    }
+    return out_click_state;
+}
+
+static void gui_window_label(GuiContext* context, GuiWindow* window, const char* label, const char* value)
+{
+    GuiRect rect;
+    if (gui_window_compute_control_rect(&context->style, window, &rect))
+    {
+        const GuiStyle* style = &context->style;
+        GuiRect content = gui_inset_x(rect, style->inset * 0.5f);
+        gui_label_value(context, content, content.size.x * 0.55f, label, value,
+            style->muted_text, style->text, style->detail_size);
+    }
+}
+
 static void gui_window_toggle(GuiContext* context, GuiWindow* window, const char* label, bool* enabled)
 {
     GuiRect rect;
@@ -904,6 +946,10 @@ void gui_window_end(GuiContext* const in_context, GuiWindow* const in_window)
 
     if (in_window->is_open)
     {
+        if (in_window->is_moving || in_window->is_resizing || in_window->is_scrolling)
+        {
+            in_context->mouse_captured = true;
+        }
         // Push at end so we have updated rect from any moves/resizes
         sb_push(in_context->frame_state.open_windows, *in_window);
 
