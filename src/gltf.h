@@ -457,6 +457,7 @@ void free_json_object(JsonObject* in_object)
     for (i32 i = 0; i < in_object->count; ++i)
     {
         JsonKeyValuePair* key_value = &in_object->key_value_pairs[i];
+        FCS_MEM_FREE(key_value->key);
         free_json_value(&key_value->value);
     }
     FCS_MEM_FREE(in_object->key_value_pairs);

@@ -14,6 +14,8 @@ typedef enum KeyCode
     KEY_LEFT_MOUSE = 132,
     KEY_RIGHT_MOUSE = 133,
     KEY_MIDDLE_MOUSE = 134,
+    KEY_ENTER = 135,
+    KEY_BACKSPACE = 136,
     KEY_MAX_VALUE,
 } KeyCode;
 
@@ -31,6 +33,8 @@ void window_get_mouse_pos(const Window* const window, i32* out_mouse_x, i32* out
 void window_set_mouse_pos(const Window* const window, i32 in_mouse_x, i32 in_mouse_y);
 void window_get_mouse_delta(const Window* const window, i32* out_mouse_delta_x, i32* out_mouse_delta_y);
 bool window_input_pressed(const Window* const window, int key_code);
+bool window_mouse_left_pressed(const Window* const window, bool* out_with_ctrl);
+u32 window_get_typed_chars(const Window* const window, char* out_buf, u32 max_len);
 
 #if defined(_WIN32)
 #include "win32/app.h"

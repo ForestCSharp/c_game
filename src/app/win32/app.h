@@ -22,6 +22,10 @@ typedef struct Window
 	bool show_mouse_cursor;
 	i32 mouse_delta_x;
 	i32 mouse_delta_y;
+	bool lmb_pressed;
+	bool lmb_pressed_with_ctrl;
+	char typed_chars[32];
+	u32 typed_chars_len;
 } Window;
 
 const char g_WindowClassName[] = "c_game";
@@ -114,9 +118,12 @@ Window window_create(const char* name, int width, int height)
 
 bool window_handle_messages(Window* window)
 {
-	// Zero-Out Mouse Delta
+	// Zero-Out Mouse Delta and per-frame input latches
 	window->mouse_delta_x = 0;
 	window->mouse_delta_y = 0;
+	window->lmb_pressed = false;
+	window->lmb_pressed_with_ctrl = false;
+	window->typed_chars_len = 0;
 
     MSG msg;
     while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
@@ -126,6 +133,27 @@ bool window_handle_messages(Window* window)
 
 		switch(msg.message)
 		{
+			case WM_LBUTTONDOWN:
+			{
+				window->lmb_pressed = true;
+				if (GetKeyState(VK_CONTROL) < 0)
+				{
+					window->lmb_pressed_with_ctrl = true;
+				}
+				break;
+			}
+			case WM_CHAR:
+			{
+				const u32 ch = (u32)msg.wParam;
+				char out_ch = 0;
+				if (ch == '\r') { out_ch = '\n'; }
+				else if (ch == '\b' || (ch >= 32 && ch < 127)) { out_ch = (char)ch; }
+				if (out_ch && window->typed_chars_len < (u32)sizeof(window->typed_chars))
+				{
+					window->typed_chars[window->typed_chars_len++] = out_ch;
+				}
+				break;
+			}
 			case WM_QUIT:
 			{
 				return false;
@@ -257,6 +285,8 @@ int translate_win32_key_code(int key_code)
         case KEY_LEFT_MOUSE: return VK_LBUTTON;
         case KEY_RIGHT_MOUSE: return VK_RBUTTON;
         case KEY_MIDDLE_MOUSE: return VK_MBUTTON;
+        case KEY_ENTER: return VK_RETURN;
+        case KEY_BACKSPACE: return VK_BACK;
         default: return key_code;
     }
 }
@@ -264,5 +294,21 @@ int translate_win32_key_code(int key_code)
 bool window_input_pressed(const Window* const window, int key_code)
 {
     return window->is_mouse_in_window && GetKeyState(translate_win32_key_code(key_code)) < 0;
+}
+
+bool window_mouse_left_pressed(const Window* const window, bool* out_with_ctrl)
+{
+    if (out_with_ctrl) { *out_with_ctrl = window->lmb_pressed_with_ctrl; }
+    return window->lmb_pressed;
+}
+
+u32 window_get_typed_chars(const Window* const window, char* out_buf, u32 max_len)
+{
+    const u32 n = window->typed_chars_len < max_len ? window->typed_chars_len : max_len;
+    if (n > 0 && out_buf)
+    {
+        memcpy(out_buf, window->typed_chars, n);
+    }
+    return n;
 }
 

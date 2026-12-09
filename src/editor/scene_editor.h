@@ -7,6 +7,7 @@
 #include "basic_types.h"
 #include "debug_draw.h"
 #include "editor/gizmo.h"
+#include "editor/mesh_gallery.h"
 #include "editor/picking.h"
 #include "game_object/game_object.h"
 #include "gpu/gpu.h"
@@ -129,9 +130,8 @@ typedef struct SceneEditor
 	bool keyl_was_down;
 	bool keyx_was_down;
 
-	// Spawn mesh preset indices
-	i32 static_mesh_preset;
-	i32 animated_mesh_preset;
+	// Mesh picker gallery
+	MeshGallery gallery;
 
 	// Persistent slider storage (gui_make_slider_f32 identifies sliders by pointer address)
 	f32 inspector_elasticity;
@@ -149,34 +149,6 @@ typedef struct SceneEditor
 	GuiWindow inspector_window;
 } SceneEditor;
 
-static const char* scene_editor_static_mesh_paths[] = {
-	"data/meshes/monkey.glb",
-	"data/meshes/cube.glb",
-	"data/meshes/pica_pica_pallet.glb",
-	"data/meshes/icosphere.glb",
-	"data/meshes/StarterMech_Body.glb",
-	"data/meshes/StarterMech_Head.glb",
-};
-
-static const char* scene_editor_static_mesh_labels[] = {
-	"monkey",
-	"cube",
-	"pallet",
-	"icosphere",
-	"mech_body",
-	"mech_head",
-};
-
-static const char* scene_editor_animated_mesh_paths[] = {
-	"data/meshes/cesium_man.glb",
-	"data/meshes/running.glb",
-};
-
-static const char* scene_editor_animated_mesh_labels[] = {
-	"cesium_man",
-	"running",
-};
-
 static void scene_editor_init(SceneEditor* editor)
 {
 	*editor = (SceneEditor){
@@ -192,6 +164,7 @@ static void scene_editor_init(SceneEditor* editor)
 			.is_expanded = true, .is_open = true, .is_resizable = true, .is_movable = true,
 		},
 	};
+	mesh_gallery_init(&editor->gallery);
 }
 
 static void scene_editor_end_drag(SceneEditor* editor, GameObjectManager* manager,
@@ -236,8 +209,9 @@ static void scene_editor_end_drag(SceneEditor* editor, GameObjectManager* manage
 	}
 }
 
-static void scene_editor_shutdown(SceneEditor* editor)
+static void scene_editor_shutdown(SceneEditor* editor, GpuDevice* gpu_device)
 {
+	mesh_gallery_shutdown(&editor->gallery, gpu_device);
 	sb_free(editor->drag_start_convex_points);
 	*editor = (SceneEditor){0};
 }
@@ -457,6 +431,20 @@ static bool scene_editor_spawn_animated_mesh(SceneEditor* editor, GameObjectMana
 	editor->has_selection = true;
 	editor->selected = h;
 	return true;
+}
+
+static bool scene_editor_spawn_gallery_selection(SceneEditor* editor, GameObjectManager* manager, Scene* scene,
+	GpuDevice* gpu_device, GpuBindGroupLayout* per_object_layout, const MeshGallerySelection* sel)
+{
+	if (!editor || !sel || !sel->path[0]) { return false; }
+	editor->lmb_was_down = true;
+	if (sel->is_skinned)
+	{
+		return scene_editor_spawn_animated_mesh(editor, manager, scene, gpu_device, per_object_layout,
+			sel->path, sel->spawn_pos, sel->default_scale);
+	}
+	return scene_editor_spawn_static_mesh(editor, manager, scene, gpu_device, per_object_layout,
+		sel->path, sel->spawn_pos, sel->default_scale);
 }
 
 static bool scene_editor_duplicate_selected(SceneEditor* editor, GameObjectManager* manager, Scene* scene,
@@ -700,19 +688,22 @@ static void scene_editor_update_viewport(SceneEditor* editor, GameObjectManager*
 		editor->has_selection = false;
 	}
 
-	// Editor mode hotkeys (edge-triggered)
+	// Editor mode hotkeys (edge-triggered; suppressed while typing in a numeric GUI slider)
 	const bool k1 = window_input_pressed(window, '1');
 	const bool k2 = window_input_pressed(window, '2');
 	const bool k3 = window_input_pressed(window, '3');
 	const bool kl = window_input_pressed(window, 'L');
 	const bool kx = window_input_pressed(window, 'X');
-	if (k1 && !editor->key1_was_down) { editor->gizmo_mode = GIZMO_MODE_TRANSLATE; }
-	if (k2 && !editor->key2_was_down) { editor->gizmo_mode = GIZMO_MODE_ROTATE; }
-	if (k3 && !editor->key3_was_down) { editor->gizmo_mode = GIZMO_MODE_SCALE; }
-	if (kl && !editor->keyl_was_down) { editor->local_space = !editor->local_space; }
-	if (kx && !editor->keyx_was_down && editor->has_selection)
+	if (!gui_wants_keyboard(gui))
 	{
-		scene_editor_delete_subtree(editor, manager, scene, gpu_device, editor->selected, out_deleted);
+		if (k1 && !editor->key1_was_down) { editor->gizmo_mode = GIZMO_MODE_TRANSLATE; }
+		if (k2 && !editor->key2_was_down) { editor->gizmo_mode = GIZMO_MODE_ROTATE; }
+		if (k3 && !editor->key3_was_down) { editor->gizmo_mode = GIZMO_MODE_SCALE; }
+		if (kl && !editor->keyl_was_down) { editor->local_space = !editor->local_space; }
+		if (kx && !editor->keyx_was_down && editor->has_selection)
+		{
+			scene_editor_delete_subtree(editor, manager, scene, gpu_device, editor->selected, out_deleted);
+		}
 	}
 	editor->key1_was_down = k1;
 	editor->key2_was_down = k2;
@@ -921,28 +912,21 @@ static void scene_editor_draw_ui(SceneEditor* editor, GuiContext* gui, GameObjec
 			(PhysicsLinearMover){ .travel = vec3_new(REAL_INT(32), REAL_ZERO, REAL_ZERO), .period = REAL_INT(10) });
 	}
 
-	char mesh_btn[64];
-	snprintf(mesh_btn, sizeof(mesh_btn), "+ Mesh: %s", scene_editor_static_mesh_labels[editor->static_mesh_preset]);
-	if (gui_window_button(gui, &editor->editor_window, mesh_btn) == GUI_CLICKED)
+	if (gui_window_button(gui, &editor->editor_window, "+ Static Mesh...") == GUI_CLICKED)
 	{
-		scene_editor_spawn_static_mesh(editor, manager, scene, gpu_device, per_object_layout,
-			scene_editor_static_mesh_paths[editor->static_mesh_preset], spawn_pos, vec3_new(REAL_INT(5), REAL_INT(5), REAL_INT(5)));
+		if (editor->drag.active)
+		{
+			scene_editor_end_drag(editor, manager, scene, gpu_device, per_object_layout);
+		}
+		mesh_gallery_open(&editor->gallery, MESH_GALLERY_STATIC, spawn_pos, scene, gpu_device, per_object_layout);
 	}
-	if (gui_window_button(gui, &editor->editor_window, "Next Static Mesh") == GUI_CLICKED)
+	if (gui_window_button(gui, &editor->editor_window, "+ Skinned Mesh...") == GUI_CLICKED)
 	{
-		editor->static_mesh_preset = (editor->static_mesh_preset + 1) % (i32)ARRAY_COUNT(scene_editor_static_mesh_paths);
-	}
-
-	char anim_btn[64];
-	snprintf(anim_btn, sizeof(anim_btn), "+ Anim: %s", scene_editor_animated_mesh_labels[editor->animated_mesh_preset]);
-	if (gui_window_button(gui, &editor->editor_window, anim_btn) == GUI_CLICKED)
-	{
-		scene_editor_spawn_animated_mesh(editor, manager, scene, gpu_device, per_object_layout,
-			scene_editor_animated_mesh_paths[editor->animated_mesh_preset], spawn_pos, vec3_new(REAL_INT(10), REAL_INT(10), REAL_INT(10)));
-	}
-	if (gui_window_button(gui, &editor->editor_window, "Next Anim Mesh") == GUI_CLICKED)
-	{
-		editor->animated_mesh_preset = (editor->animated_mesh_preset + 1) % (i32)ARRAY_COUNT(scene_editor_animated_mesh_paths);
+		if (editor->drag.active)
+		{
+			scene_editor_end_drag(editor, manager, scene, gpu_device, per_object_layout);
+		}
+		mesh_gallery_open(&editor->gallery, MESH_GALLERY_SKINNED, spawn_pos, scene, gpu_device, per_object_layout);
 	}
 
 	gui_window_end(gui, &editor->editor_window);
@@ -1003,11 +987,11 @@ static void scene_editor_draw_ui(SceneEditor* editor, GuiContext* gui, GameObjec
 
 				editor->inspector_elasticity = real_to_f32(body->elasticity);
 				gui_window_slider_f32(gui, &editor->inspector_window, &editor->inspector_elasticity, gpu_vec2_new(0.0f, 1.0f), "Elasticity");
-				body->elasticity = real_from_f32(editor->inspector_elasticity);
+				body->elasticity = real_from_f32(CLAMP(editor->inspector_elasticity, 0.0f, 1.0f));
 
 				editor->inspector_friction = real_to_f32(body->friction);
 				gui_window_slider_f32(gui, &editor->inspector_window, &editor->inspector_friction, gpu_vec2_new(0.0f, 1.0f), "Friction");
-				body->friction = real_from_f32(editor->inspector_friction);
+				body->friction = real_from_f32(CLAMP(editor->inspector_friction, 0.0f, 1.0f));
 			}
 
 			StaticModelComponent* sm = OBJECT_GET_COMPONENT(StaticModelComponent, manager, editor->selected);

@@ -33,6 +33,37 @@ static inline Ray ray_from_screen(Vec3 cam_pos, Vec3 cam_forward, Vec3 cam_up, f
 	return (Ray){ .origin = cam_pos, .dir = dir };
 }
 
+static inline bool world_to_screen(Vec3 world_pos, Vec3 cam_pos, Vec3 cam_forward, Vec3 cam_up, f32 fov_degrees,
+	real screen_w, real screen_h, GpuVec2* out_screen)
+{
+	const Vec3 f = vec3_normalize(cam_forward);
+	const Vec3 s = vec3_normalize(vec3_cross(f, cam_up));
+	const Vec3 u = vec3_cross(s, f);
+
+	const Vec3 rel = vec3_sub(world_pos, cam_pos);
+	const real z = vec3_dot(rel, f);
+	if (real_le(z, REAL(0.01))) { return false; }
+
+	const real safe_w = real_gt(screen_w, REAL_ZERO) ? screen_w : REAL_ONE;
+	const real safe_h = real_gt(screen_h, REAL_ZERO) ? screen_h : REAL_ONE;
+	const real aspect = real_div(safe_w, safe_h);
+	const real half_fov_rad = degrees_to_radians(real_half(real_from_f32(fov_degrees)));
+	const real tan_half_fov = real_tan(half_fov_rad);
+
+	const real denom_y = real_mul(z, tan_half_fov);
+	const real denom_x = real_mul(denom_y, aspect);
+	if (real_le(real_abs(denom_x), REAL(1e-6)) || real_le(real_abs(denom_y), REAL(1e-6))) { return false; }
+
+	const real ndc_x = real_div(vec3_dot(rel, s), denom_x);
+	const real ndc_y = real_div(vec3_dot(rel, u), denom_y);
+	if (out_screen)
+	{
+		out_screen->x = real_to_f32(real_mul(real_half(real_add(ndc_x, REAL_ONE)), safe_w));
+		out_screen->y = real_to_f32(real_mul(real_half(real_sub(REAL_ONE, ndc_y)), safe_h));
+	}
+	return true;
+}
+
 static inline Vec3 ray_at(Ray ray, real t)
 {
 	return vec3_add(ray.origin, vec3_scale(ray.dir, t));

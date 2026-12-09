@@ -18,11 +18,35 @@ i64 app_get_memory_usage()
 
 // FCS TODO: make per-window (move into window struct)
 bool global_key_states[KEY_MAX_VALUE];
+bool global_lmb_pressed = false;
+bool global_lmb_pressed_with_ctrl = false;
+char global_typed_chars[32];
+u32 global_typed_chars_len = 0;
+
+static void mac_push_typed_char(char c)
+{
+    if (global_typed_chars_len < (u32)sizeof(global_typed_chars))
+    {
+        global_typed_chars[global_typed_chars_len++] = c;
+    }
+}
 
 KeyCode translate_macos_key_code(unsigned short key_code)
 {
     switch (key_code)
     {
+    case kVK_ANSI_0: return '0';
+    case kVK_ANSI_1: return '1';
+    case kVK_ANSI_2: return '2';
+    case kVK_ANSI_3: return '3';
+    case kVK_ANSI_4: return '4';
+    case kVK_ANSI_5: return '5';
+    case kVK_ANSI_6: return '6';
+    case kVK_ANSI_7: return '7';
+    case kVK_ANSI_8: return '8';
+    case kVK_ANSI_9: return '9';
+    case kVK_ANSI_Period: return '.';
+    case kVK_ANSI_Minus: return '-';
     case kVK_ANSI_A:
         return 'A';
     case kVK_ANSI_B:
@@ -80,6 +104,11 @@ KeyCode translate_macos_key_code(unsigned short key_code)
         return KEY_ESCAPE;
     case kVK_Space:
         return KEY_SPACE;
+    case kVK_Return:
+    case kVK_ANSI_KeypadEnter:
+        return KEY_ENTER;
+    case kVK_Delete:
+        return KEY_BACKSPACE;
 	case kVK_Control:
 		return KEY_LEFT_CONTROL;
         // FCS TODO: the rest of the kVK_... values
@@ -141,11 +170,33 @@ KeyCode translate_macos_key_code(unsigned short key_code)
 
 - (void)keyDown:(NSEvent*)event
 {
-    KeyCode key_code = translate_macos_key_code([event keyCode]);
+    const unsigned short vk = [event keyCode];
+    KeyCode key_code = translate_macos_key_code(vk);
     if (key_code != KEY_MAX_VALUE)
     {
-		if (key_code == KEY_LEFT_CONTROL) exit(0);
         global_key_states[key_code] = true;
+    }
+
+    if (vk == kVK_Delete)
+    {
+        mac_push_typed_char('\b');
+    }
+    else if (vk == kVK_Return || vk == kVK_ANSI_KeypadEnter)
+    {
+        mac_push_typed_char('\n');
+    }
+    else
+    {
+        NSString* chars = [event characters];
+        const NSUInteger len = [chars length];
+        for (NSUInteger i = 0; i < len; ++i)
+        {
+            const unichar ch = [chars characterAtIndex:i];
+            if (ch >= 32 && ch < 127)
+            {
+                mac_push_typed_char((char)ch);
+            }
+        }
     }
 }
 
@@ -160,30 +211,22 @@ KeyCode translate_macos_key_code(unsigned short key_code)
 
 - (void)flagsChanged:(NSEvent*)event
 {
-	// Shift
-    if ([event modifierFlags] & NSEventModifierFlagShift)
-    {
-        global_key_states[KEY_SHIFT] = true;
-    }
-    else
-    {
-        global_key_states[KEY_SHIFT] = false;
-    }
-
-	// Left Control
-    if ([event modifierFlags] & NSEventModifierFlagControl && event.keyCode == 0x3B)
-    {
-        global_key_states[KEY_LEFT_CONTROL] = true;
-    }
-    else
-    {
-        global_key_states[KEY_LEFT_CONTROL] = false;
-    }
+    const NSEventModifierFlags flags = [event modifierFlags];
+    global_key_states[KEY_SHIFT] = (flags & NSEventModifierFlagShift) != 0;
+    global_key_states[KEY_LEFT_CONTROL] = (flags & NSEventModifierFlagControl) != 0;
 }
 
 - (void)mouseDown:(NSEvent*)event
 {
+    [self mouseMoved:event];
+    const bool ctrl = (([event modifierFlags] | [NSEvent modifierFlags]) & NSEventModifierFlagControl) != 0;
+    global_key_states[KEY_LEFT_CONTROL] = ctrl;
     global_key_states[KEY_LEFT_MOUSE] = true;
+    global_lmb_pressed = true;
+    if (ctrl)
+    {
+        global_lmb_pressed_with_ctrl = true;
+    }
 }
 
 - (void)mouseUp:(NSEvent*)event
@@ -278,6 +321,9 @@ Window window_create(const char* name, int width, int height)
 
 bool window_handle_messages(Window* window)
 {
+    global_typed_chars_len = 0;
+    global_lmb_pressed = false;
+    global_lmb_pressed_with_ctrl = false;
     @autoreleasepool
     {
         NSEvent* ev;
@@ -354,6 +400,29 @@ void window_get_mouse_delta(const Window* const window, i32* out_mouse_delta_x, 
 
 bool window_input_pressed(const Window* const window, int key_code)
 {
+    (void)window;
+    if (key_code == KEY_LEFT_CONTROL)
+    {
+        return global_key_states[KEY_LEFT_CONTROL] || (([NSEvent modifierFlags] & NSEventModifierFlagControl) != 0);
+    }
     return global_key_states[key_code];
+}
+
+bool window_mouse_left_pressed(const Window* const window, bool* out_with_ctrl)
+{
+    (void)window;
+    if (out_with_ctrl) { *out_with_ctrl = global_lmb_pressed_with_ctrl; }
+    return global_lmb_pressed;
+}
+
+u32 window_get_typed_chars(const Window* const window, char* out_buf, u32 max_len)
+{
+    (void)window;
+    const u32 n = global_typed_chars_len < max_len ? global_typed_chars_len : max_len;
+    if (n > 0 && out_buf)
+    {
+        memcpy(out_buf, global_typed_chars, n);
+    }
+    return n;
 }
 

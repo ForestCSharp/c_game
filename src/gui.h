@@ -85,6 +85,12 @@ typedef struct GuiFrameState
     GpuVec2 screen_size;
     GpuVec2 mouse_pos;
     bool mouse_buttons[3];
+    bool lmb_pressed;
+    bool lmb_pressed_with_ctrl;
+    bool ctrl_down;
+    bool escape_pressed;
+    char typed_chars[32];
+    u32 typed_chars_len;
     sbuffer(GuiWindow) open_windows; // FCS TODO: Store all active window data (can check if is_moving or is_resizing)
 } GuiFrameState;
 
@@ -155,6 +161,11 @@ typedef struct GuiContext
 
     GuiStyle style;
     f32* dragged_slider;
+    f32* editing_slider;
+    char edit_buffer[32];
+    u32 edit_len;
+    bool edit_select_all;
+    bool edit_seen_this_frame;
     bool mouse_captured;
     GuiFont default_font;
 } GuiContext;
@@ -251,6 +262,11 @@ void gui_begin_frame(GuiContext* const in_context, GuiFrameState frame_state)
     in_context->frame_state = frame_state;
 
     if (!in_context->prev_frame_state.mouse_buttons[0]) { in_context->dragged_slider = NULL; }
+    if (in_context->editing_slider && !in_context->edit_seen_this_frame)
+    {
+        in_context->editing_slider = NULL;
+    }
+    in_context->edit_seen_this_frame = false;
     in_context->mouse_captured = false;
 
     // Clear old vertex + index buffer data
@@ -394,6 +410,11 @@ static void gui_fill_rect(GuiContext* context, GuiRect rect, GpuVec4 color)
 static bool gui_wants_mouse(const GuiContext* context)
 {
     return context->mouse_captured || context->dragged_slider != NULL;
+}
+
+static bool gui_wants_keyboard(const GuiContext* context)
+{
+    return context->editing_slider != NULL;
 }
 
 GpuVec2 recursive_bezier(const f32 t, const u32 num_points, const GpuVec2* in_points)
@@ -722,42 +743,157 @@ static f32 gui_remap_clamped(f32 x, f32 lo, f32 hi, f32 out_lo, f32 out_hi)
     return (1.0f - t) * out_lo + t * out_hi;
 }
 
+static bool gui_commit_slider_edit(GuiContext* context, f32* data_ptr)
+{
+    context->editing_slider = NULL;
+    if (context->edit_select_all || context->edit_len == 0) { return false; }
+    char* end_ptr = NULL;
+    const f32 parsed = strtof(context->edit_buffer, &end_ptr);
+    if (end_ptr != context->edit_buffer && isfinite(parsed))
+    {
+        *data_ptr = parsed;
+        return true;
+    }
+    return false;
+}
+
 GuiClickState gui_make_slider_f32(GuiContext* const in_context, f32* const data_ptr, const GpuVec2 in_slider_bounds, const char* in_label, const GuiRect* const in_rect, const bool is_active)
 {
-
     const GuiStyle* style = &in_context->style;
     GuiRect content = gui_inset_x(*in_rect, style->inset);
     GuiClickState state = gui_make_button(in_context, "", in_rect, in_rect, NULL, is_active);
-    if (is_active && state == GUI_HOVERED && in_context->frame_state.mouse_buttons[0]
-        && !in_context->prev_frame_state.mouse_buttons[0])
+
+    const bool cursor_overlaps = gui_rect_intersects_point(*in_rect, in_context->frame_state.mouse_pos)
+        && gui_hit_test(in_context, *in_rect);
+    const bool lmb_just_pressed = in_context->frame_state.lmb_pressed
+        || (in_context->frame_state.mouse_buttons[0] && !in_context->prev_frame_state.mouse_buttons[0]);
+    const bool is_ctrl_click = in_context->frame_state.ctrl_down || in_context->frame_state.lmb_pressed_with_ctrl;
+    bool just_entered_edit = false;
+
+    if (is_active && cursor_overlaps && lmb_just_pressed && !in_context->dragged_slider)
     {
-        in_context->dragged_slider = data_ptr;
+        if (is_ctrl_click)
+        {
+            in_context->editing_slider = data_ptr;
+            in_context->dragged_slider = NULL;
+            snprintf(in_context->edit_buffer, sizeof(in_context->edit_buffer), "%.6g", *data_ptr);
+            in_context->edit_len = (u32)strlen(in_context->edit_buffer);
+            in_context->edit_select_all = true;
+            in_context->edit_seen_this_frame = true;
+            just_entered_edit = true;
+        }
+        else if (in_context->editing_slider != data_ptr)
+        {
+            in_context->dragged_slider = data_ptr;
+        }
     }
-    if (is_active && in_context->dragged_slider == data_ptr)
+
+    if (in_context->editing_slider == data_ptr)
+    {
+        in_context->edit_seen_this_frame = true;
+        in_context->mouse_captured = true;
+
+        if (in_context->frame_state.escape_pressed)
+        {
+            in_context->editing_slider = NULL;
+            state = GUI_RELEASED;
+        }
+        else if (lmb_just_pressed && !just_entered_edit && !gui_rect_intersects_point(*in_rect, in_context->frame_state.mouse_pos))
+        {
+            if (gui_commit_slider_edit(in_context, data_ptr)) { state = GUI_CLICKED; }
+        }
+        else
+        {
+            for (u32 i = 0; i < in_context->frame_state.typed_chars_len; ++i)
+            {
+                const char ch = in_context->frame_state.typed_chars[i];
+                if (ch == '\n')
+                {
+                    if (gui_commit_slider_edit(in_context, data_ptr)) { state = GUI_CLICKED; }
+                    break;
+                }
+                if (ch == '\b')
+                {
+                    if (in_context->edit_select_all)
+                    {
+                        in_context->edit_len = 0;
+                        in_context->edit_buffer[0] = '\0';
+                        in_context->edit_select_all = false;
+                    }
+                    else if (in_context->edit_len > 0)
+                    {
+                        in_context->edit_buffer[--in_context->edit_len] = '\0';
+                    }
+                    continue;
+                }
+
+                const bool is_digit = (ch >= '0' && ch <= '9');
+                const bool is_sign = (ch == '-' || ch == '+');
+                const bool is_dot = (ch == '.');
+                if (!is_digit && !is_sign && !is_dot) { continue; }
+
+                if (in_context->edit_select_all)
+                {
+                    in_context->edit_len = 0;
+                    in_context->edit_buffer[0] = '\0';
+                    in_context->edit_select_all = false;
+                }
+                if (is_sign && in_context->edit_len > 0) { continue; }
+                if (is_dot && strchr(in_context->edit_buffer, '.') != NULL) { continue; }
+                if (in_context->edit_len + 1 < (u32)sizeof(in_context->edit_buffer))
+                {
+                    in_context->edit_buffer[in_context->edit_len++] = ch;
+                    in_context->edit_buffer[in_context->edit_len] = '\0';
+                }
+            }
+        }
+    }
+
+    if (is_active && in_context->dragged_slider == data_ptr && in_context->editing_slider != data_ptr && !is_ctrl_click)
     {
         state = in_context->frame_state.mouse_buttons[0] ? GUI_HELD : GUI_CLICKED;
         *data_ptr = gui_remap_clamped(in_context->frame_state.mouse_pos.x,
             content.position.x, content.position.x + content.size.x, in_slider_bounds.x, in_slider_bounds.y);
     }
-    gui_fill_rect(in_context, *in_rect, gui_style_get_button_color(&style->button, state));
 
-    char value[32];
-    snprintf(value, sizeof(value), "%.3f", *data_ptr);
+    const bool is_editing = (in_context->editing_slider == data_ptr);
+    if (is_editing)
+    {
+        state = cursor_overlaps ? GUI_HOVERED : GUI_RELEASED;
+    }
+    gui_fill_rect(in_context, *in_rect, is_editing ? style->button.held_color : gui_style_get_button_color(&style->button, state));
+
+    char value[40];
+    if (is_editing)
+    {
+        snprintf(value, sizeof(value), "%s|", in_context->edit_buffer);
+    }
+    else
+    {
+        snprintf(value, sizeof(value), "%.3f", *data_ptr);
+    }
     GuiRect caption = content;
     caption.size.y -= 11;
     gui_label_value(in_context, caption, style->detail_size * 4, in_label, value,
-        style->text, style->text, style->detail_size);
+        style->text, is_editing ? style->accent : style->text, style->detail_size);
 
     const f32 left = content.position.x;
     const f32 right = left + content.size.x;
     const f32 y = content.position.y + content.size.y - 8;
-    const bool bipolar = in_slider_bounds.x < 0 && in_slider_bounds.y > 0;
-    const f32 origin = bipolar ? gui_remap_clamped(0, in_slider_bounds.x, in_slider_bounds.y, left, right) : left;
-    const f32 thumb = gui_remap_clamped(*data_ptr, in_slider_bounds.x, in_slider_bounds.y, left, right);
-    gui_fill_rect(in_context, gui_rect(left, y - 1, content.size.x, 2), style->track);
-    gui_fill_rect(in_context, gui_rect(fminf(origin, thumb), y - 1, fabsf(thumb - origin), 2), style->accent);
-    if (bipolar) { gui_fill_rect(in_context, gui_rect(origin - 1, y - 3, 2, 6), style->muted_text); }
-    gui_fill_rect(in_context, gui_rect(thumb - 2, y - 4, 4, 8), style->accent);
+    if (is_editing)
+    {
+        gui_fill_rect(in_context, gui_rect(left, y - 1, content.size.x, 2), style->accent);
+    }
+    else
+    {
+        const bool bipolar = in_slider_bounds.x < 0 && in_slider_bounds.y > 0;
+        const f32 origin = bipolar ? gui_remap_clamped(0, in_slider_bounds.x, in_slider_bounds.y, left, right) : left;
+        const f32 thumb = gui_remap_clamped(*data_ptr, in_slider_bounds.x, in_slider_bounds.y, left, right);
+        gui_fill_rect(in_context, gui_rect(left, y - 1, content.size.x, 2), style->track);
+        gui_fill_rect(in_context, gui_rect(fminf(origin, thumb), y - 1, fabsf(thumb - origin), 2), style->accent);
+        if (bipolar) { gui_fill_rect(in_context, gui_rect(origin - 1, y - 3, 2, 6), style->muted_text); }
+        gui_fill_rect(in_context, gui_rect(thumb - 2, y - 4, 4, 8), style->accent);
+    }
     return state;
 }
 

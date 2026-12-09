@@ -13,9 +13,11 @@
 #include <string.h>
 #include "file_helpers.h"
 #include "truetype.h"
+#include "gui.h"
 #include "scene/scene_eval.h"
 #include "scene/scene_writer.h"
 #include "editor/gizmo_math.h"
+#include "editor/mesh_gallery_catalog.h"
 
 bool test_real_math();
 bool test_mat3_inverse();
@@ -63,6 +65,8 @@ bool test_scene_dsl_errors();
 bool test_scene_load_demo_file();
 bool test_picking_and_ray_math();
 bool test_gizmo_math();
+bool test_gui_slider_numeric_input();
+bool test_mesh_gallery_catalog_and_layout();
 
 int main()
 {
@@ -113,6 +117,8 @@ int main()
 	success &= test_scene_load_demo_file();
 	success &= test_picking_and_ray_math();
 	success &= test_gizmo_math();
+	success &= test_gui_slider_numeric_input();
+	success &= test_mesh_gallery_catalog_and_layout();
 
 
 	if (!success)
@@ -2174,6 +2180,175 @@ bool test_gizmo_math()
 	const Vec3 scale_factors = gizmo_drag_compute_scale_factors(&drag, ray_sx2);
 	assert(vec3_nearly_equal(scale_factors, vec3_new(REAL_TWO, REAL_ONE, REAL_ONE)));
 
+	printf("PASSED\n");
+	return true;
+}
+
+bool test_gui_slider_numeric_input()
+{
+	printf("  test_gui_slider_numeric_input... ");
+
+	GuiContext gui = {0};
+	gui_init(&gui);
+	f32 val = 1.25f;
+	const GpuVec2 pos = gpu_vec2_new(10, 10);
+	const GpuVec2 size = gpu_vec2_new(200, 36);
+	const GpuVec2 inside = gpu_vec2_new(50, 25);
+
+	// Frame 1: idle hover
+	gui_begin_frame(&gui, (GuiFrameState){ .screen_size = gpu_vec2_new(1280, 720), .mouse_pos = inside });
+	gui_slider_f32(&gui, &val, gpu_vec2_new(-5, 5), "Rate", pos, size);
+	assert(!gui_wants_keyboard(&gui));
+
+	// Frame 2: Ctrl+Left-Click enters edit mode without changing value
+	gui_begin_frame(&gui, (GuiFrameState){
+		.screen_size = gpu_vec2_new(1280, 720), .mouse_pos = inside,
+		.mouse_buttons = { true, false, false },
+		.lmb_pressed = true, .lmb_pressed_with_ctrl = true, .ctrl_down = true,
+	});
+	gui_slider_f32(&gui, &val, gpu_vec2_new(-5, 5), "Rate", pos, size);
+	assert(gui_wants_keyboard(&gui));
+	assert(gui.dragged_slider == NULL);
+	assert(fabsf(val - 1.25f) < 1e-6f);
+
+	// Frame 2b: Releasing Ctrl while LMB is still held must not drag or change value
+	gui_begin_frame(&gui, (GuiFrameState){
+		.screen_size = gpu_vec2_new(1280, 720), .mouse_pos = gpu_vec2_new(190, 25),
+		.mouse_buttons = { true, false, false }, .ctrl_down = false,
+	});
+	gui_slider_f32(&gui, &val, gpu_vec2_new(-5, 5), "Rate", pos, size);
+	assert(gui_wants_keyboard(&gui));
+	assert(gui.dragged_slider == NULL);
+	assert(fabsf(val - 1.25f) < 1e-6f);
+
+	// Frame 2c: Releasing LMB after Ctrl+Click must not commit or change value
+	gui_begin_frame(&gui, (GuiFrameState){
+		.screen_size = gpu_vec2_new(1280, 720), .mouse_pos = gpu_vec2_new(190, 25),
+		.mouse_buttons = { false, false, false }, .ctrl_down = false,
+	});
+	assert(gui_slider_f32(&gui, &val, gpu_vec2_new(-5, 5), "Rate", pos, size) != GUI_CLICKED);
+	assert(gui_wants_keyboard(&gui));
+	assert(fabsf(val - 1.25f) < 1e-6f);
+
+	// Frame 3: type "-2.5", backspace, "7", Enter -> commits -2.7
+	GuiFrameState type_frame = {
+		.screen_size = gpu_vec2_new(1280, 720), .mouse_pos = inside,
+		.typed_chars = { '-', '2', '.', '5', '\b', '7', '\n' },
+		.typed_chars_len = 7,
+	};
+	gui_begin_frame(&gui, type_frame);
+	const GuiClickState res = gui_slider_f32(&gui, &val, gpu_vec2_new(-5, 5), "Rate", pos, size);
+	assert(res == GUI_CLICKED);
+	assert(!gui_wants_keyboard(&gui));
+	assert(fabsf(val - (-2.7f)) < 1e-5f);
+
+	// Frame 4: Same-frame Ctrl release race (lmb_pressed_with_ctrl latched while ctrl_down is now false)
+	gui_begin_frame(&gui, (GuiFrameState){
+		.screen_size = gpu_vec2_new(1280, 720), .mouse_pos = gpu_vec2_new(200, 25),
+		.mouse_buttons = { true, false, false },
+		.lmb_pressed = true, .lmb_pressed_with_ctrl = true, .ctrl_down = false,
+	});
+	gui_slider_f32(&gui, &val, gpu_vec2_new(-5, 5), "Rate", pos, size);
+	assert(gui_wants_keyboard(&gui));
+	assert(gui.dragged_slider == NULL);
+	assert(fabsf(val - (-2.7f)) < 1e-5f);
+
+	GuiFrameState cancel_frame = {
+		.screen_size = gpu_vec2_new(1280, 720), .mouse_pos = inside,
+		.escape_pressed = true,
+		.typed_chars = { '9', '9' },
+		.typed_chars_len = 2,
+	};
+	gui_begin_frame(&gui, cancel_frame);
+	gui_slider_f32(&gui, &val, gpu_vec2_new(-5, 5), "Rate", pos, size);
+	assert(!gui_wants_keyboard(&gui));
+	assert(fabsf(val - (-2.7f)) < 1e-5f);
+
+	// Frame 5: Fast single-frame Ctrl+Click tap (down+up in one frame), then Enter with no edits
+	gui_begin_frame(&gui, (GuiFrameState){
+		.screen_size = gpu_vec2_new(1280, 720), .mouse_pos = gpu_vec2_new(180, 25),
+		.mouse_buttons = { false, false, false },
+		.lmb_pressed = true, .lmb_pressed_with_ctrl = true, .ctrl_down = true,
+	});
+	gui_slider_f32(&gui, &val, gpu_vec2_new(-5, 5), "Rate", pos, size);
+	assert(gui_wants_keyboard(&gui));
+	assert(fabsf(val - (-2.7f)) < 1e-5f);
+
+	GuiFrameState noop_enter = {
+		.screen_size = gpu_vec2_new(1280, 720), .mouse_pos = inside,
+		.typed_chars = { '\n' },
+		.typed_chars_len = 1,
+	};
+	gui_begin_frame(&gui, noop_enter);
+	assert(gui_slider_f32(&gui, &val, gpu_vec2_new(-5, 5), "Rate", pos, size) != GUI_CLICKED);
+	assert(!gui_wants_keyboard(&gui));
+	assert(fabsf(val - (-2.7f)) < 1e-5f);
+
+	gui_shutdown(&gui);
+	printf("PASSED\n");
+	return true;
+}
+
+bool test_mesh_gallery_catalog_and_layout()
+{
+	printf("  test_mesh_gallery_catalog_and_layout... ");
+
+	const size_t mem_before = get_allocated_memory();
+
+	sbuffer(MeshGalleryCatalogEntry) entries = NULL;
+	mesh_gallery_scan_directory("data/meshes", &entries);
+	const i32 total = sb_count(entries);
+	assert(total >= 15);
+
+	i32 static_count = 0;
+	i32 skinned_count = 0;
+	bool found_monkey = false;
+	bool found_cesium = false;
+	for (i32 i = 0; i < total; ++i)
+	{
+		if (i > 0) { assert(strcmp(entries[i - 1].label, entries[i].label) <= 0); }
+		if (entries[i].kind == MESH_GALLERY_ASSET_STATIC) { ++static_count; }
+		if (entries[i].kind == MESH_GALLERY_ASSET_SKINNED) { ++skinned_count; }
+		if (strcmp(entries[i].label, "monkey") == 0 && entries[i].kind == MESH_GALLERY_ASSET_STATIC) { found_monkey = true; }
+		if (strcmp(entries[i].label, "cesium_man") == 0 && entries[i].kind == MESH_GALLERY_ASSET_SKINNED) { found_cesium = true; }
+	}
+	assert(static_count >= 10);
+	assert(skinned_count >= 5);
+	assert(found_monkey);
+	assert(found_cesium);
+	sb_free(entries);
+
+	// Verify layout framing, world_to_screen projection, and round-trip ray picking for both static & skinned grids
+	const i32 counts[2] = { static_count, skinned_count };
+	for (i32 k = 0; k < 2; ++k)
+	{
+		const MeshGalleryLayout layout = mesh_gallery_compute_layout(counts[k], 1280.0f / 720.0f, 45.0f);
+		for (i32 i = 0; i < counts[k]; ++i)
+		{
+			const Vec3 c = mesh_gallery_cell_center(&layout, i);
+			GpuVec2 screen = {0};
+			assert(world_to_screen(c, layout.cam_pos, layout.cam_forward, layout.cam_up, layout.cam_fov,
+				REAL_INT(1280), REAL_INT(720), &screen));
+			assert(screen.x > 0.0f && screen.x < 1280.0f);
+			assert(screen.y > 44.0f && screen.y < 720.0f);
+
+			const Ray ray = ray_from_screen(layout.cam_pos, layout.cam_forward, layout.cam_up, layout.cam_fov,
+				real_from_f32(screen.x), real_from_f32(screen.y), REAL_INT(1280), REAL_INT(720));
+			assert(mesh_gallery_pick_cell(&layout, ray) == i);
+		}
+	}
+
+	// Verify cell TRS centers an off-center mesh's bounding center at cell_center + (0, 2, 0)
+	const Vec3 bmin = vec3_new(REAL_INT(-1), REAL_ZERO, REAL_INT(-2));
+	const Vec3 bmax = vec3_new(REAL_INT(3), REAL_INT(6), REAL_INT(2));
+	const Vec3 bcenter = vec3_scale(vec3_add(bmin, bmax), REAL_HALF);
+	const Vec3 cell_c = vec3_new(REAL_INT(30), REAL_INT(-15), REAL_ZERO);
+	const TRS cell_trs = mesh_gallery_cell_trs(cell_c, bmin, bmax, REAL_INT(17), REAL(0.75), REAL_ONE);
+	const Vec4 world_c4 = mat4_mul_vec4(trs_to_mat4(cell_trs), vec4_from_vec3(bcenter, REAL_ONE));
+	const Vec3 world_c = vec3_new(world_c4.x, world_c4.y, world_c4.z);
+	assert(vec3_nearly_equal(world_c, vec3_add(cell_c, vec3_new(REAL_ZERO, REAL_INT(2), REAL_ZERO))));
+
+	assert(get_allocated_memory() == mem_before);
 	printf("PASSED\n");
 	return true;
 }

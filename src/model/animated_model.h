@@ -370,9 +370,15 @@ bool animated_model_load(const char* gltf_path, GpuDevice* in_gpu_device, Animat
     // Skeleton + Animation Setup
     {
         GltfSkin* skin = animated_node->skin;
-        assert(skin);
-
-        assert(out_model->gltf_asset.num_animations > 0);
+        if (!skin || out_model->gltf_asset.num_animations <= 0)
+        {
+            FCS_MEM_FREE(out_model->static_vertices);
+            FCS_MEM_FREE(out_model->skinned_vertices);
+            FCS_MEM_FREE(out_model->indices);
+            gltf_free_asset(&out_model->gltf_asset);
+            memset(out_model, 0, sizeof(AnimatedModel));
+            return false;
+        }
 
         // FCS TODO: Load all anims...
         GltfAnimation* animation = &out_model->gltf_asset.animations[0];
@@ -524,25 +530,70 @@ bool animated_model_load(const char* gltf_path, GpuDevice* in_gpu_device, Animat
 		//FCS TODO: Free up or store SourceAnimation data...
     }
 
-    // Compute local-space AABB for editor picking and selection bounds
+    // Compute local-space AABB from keyframe-0 skinned pose (falling back to bind pose)
+    // so armature root transforms (e.g. Z-up to Y-up) are reflected accurately in bounds.
     if (out_model->num_vertices > 0)
     {
-        Vec3 bmin = vec3_from_gpu((GpuVec3){
-            out_model->static_vertices[0].position.x,
-            out_model->static_vertices[0].position.y,
-            out_model->static_vertices[0].position.z,
-        });
-        Vec3 bmax = bmin;
-        for (i32 i = 1; i < out_model->num_vertices; ++i)
+        Mat4* skin_mats = NULL;
+        const bool use_kf0 = out_model->baked_animation.num_keyframes > 0
+            && out_model->num_joints > 0
+            && out_model->inverse_bind_matrices != NULL;
+        if (use_kf0)
         {
-            const Vec3 p = vec3_from_gpu((GpuVec3){
-                out_model->static_vertices[i].position.x,
-                out_model->static_vertices[i].position.y,
-                out_model->static_vertices[i].position.z,
-            });
-            bmin.x = real_min(bmin.x, p.x); bmin.y = real_min(bmin.y, p.y); bmin.z = real_min(bmin.z, p.z);
-            bmax.x = real_max(bmax.x, p.x); bmax.y = real_max(bmax.y, p.y); bmax.z = real_max(bmax.z, p.z);
+            skin_mats = FCS_MEM_ALLOC_ZEROED((size_t)out_model->num_joints * sizeof(Mat4));
+            const GpuMat4* kf0_joints = out_model->baked_animation.keyframes[0].joint_matrices;
+            for (i32 j = 0; j < out_model->num_joints; ++j)
+            {
+                skin_mats[j] = mat4_mul_mat4(
+                    mat4_from_gpu(out_model->inverse_bind_matrices[j]),
+                    mat4_from_gpu(kf0_joints[j]));
+            }
         }
+
+        Vec3 bmin = vec3_zero;
+        Vec3 bmax = vec3_zero;
+        for (i32 i = 0; i < out_model->num_vertices; ++i)
+        {
+            const Vec4 bind_pos = vec4_new(
+                real_from_f32(out_model->static_vertices[i].position.x),
+                real_from_f32(out_model->static_vertices[i].position.y),
+                real_from_f32(out_model->static_vertices[i].position.z),
+                REAL_ONE);
+            Vec3 p = vec3_new(bind_pos.x, bind_pos.y, bind_pos.z);
+
+            if (skin_mats)
+            {
+                const SkinnedVertex sv = out_model->skinned_vertices[i];
+                const f32 weights[4] = { sv.joint_weights.x, sv.joint_weights.y, sv.joint_weights.z, sv.joint_weights.w };
+                const f32 jidx_f[4] = { sv.joint_indices.x, sv.joint_indices.y, sv.joint_indices.z, sv.joint_indices.w };
+                if (weights[0] > 0.0f || weights[1] > 0.0f || weights[2] > 0.0f || weights[3] > 0.0f)
+                {
+                    Vec3 acc = vec3_zero;
+                    for (i32 k = 0; k < 4; ++k)
+                    {
+                        if (weights[k] <= 0.0f) { continue; }
+                        const i32 ji = (i32)jidx_f[k];
+                        if (ji < 0 || ji >= out_model->num_joints) { continue; }
+                        const Vec4 tp = mat4_mul_vec4(skin_mats[ji], bind_pos);
+                        acc = vec3_add(acc, vec3_scale(vec3_new(tp.x, tp.y, tp.z), real_from_f32(weights[k])));
+                    }
+                    p = acc;
+                }
+            }
+
+            if (i == 0)
+            {
+                bmin = p;
+                bmax = p;
+            }
+            else
+            {
+                bmin.x = real_min(bmin.x, p.x); bmin.y = real_min(bmin.y, p.y); bmin.z = real_min(bmin.z, p.z);
+                bmax.x = real_max(bmax.x, p.x); bmax.y = real_max(bmax.y, p.y); bmax.z = real_max(bmax.z, p.z);
+            }
+        }
+
+        if (skin_mats) { FCS_MEM_FREE(skin_mats); }
         out_model->bounds_min = bmin;
         out_model->bounds_max = bmax;
     }

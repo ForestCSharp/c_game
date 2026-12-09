@@ -113,9 +113,14 @@ bool static_model_load(const char* gltf_path, GpuDevice* in_gpu_device, StaticMo
 				normals_buffer += gltf_accessor_get_initial_offset(primitive->normals);
 				u32 normals_byte_stride = gltf_accessor_get_stride(primitive->normals);
 
-				u8* uvs_buffer = primitive->texcoord0->buffer_view->buffer->data;
-				uvs_buffer += gltf_accessor_get_initial_offset(primitive->texcoord0);
-				u32 uvs_byte_stride = gltf_accessor_get_stride(primitive->texcoord0);
+				u8* uvs_buffer = NULL;
+				u32 uvs_byte_stride = 0;
+				if (primitive->texcoord0)
+				{
+					uvs_buffer = primitive->texcoord0->buffer_view->buffer->data;
+					uvs_buffer += gltf_accessor_get_initial_offset(primitive->texcoord0);
+					uvs_byte_stride = gltf_accessor_get_stride(primitive->texcoord0);
+				}
 
 				u32 primitive_vertices_count = primitive->positions->count;
 				for (int i = 0; i < primitive_vertices_count; ++i)
@@ -141,12 +146,15 @@ bool static_model_load(const char* gltf_path, GpuDevice* in_gpu_device, StaticMo
 					out_model->vertices[out_index].normal = gpu_vec4(transformed_norm);
 
 					out_model->vertices[out_index].color = (GpuVec4){ .x = 0.8f, .y = 0.2f, .z = 0.2f, .w = 1.0f };
-					memcpy(&out_model->vertices[out_index].uv, uvs_buffer, uvs_byte_stride);
+					if (uvs_buffer)
+					{
+						memcpy(&out_model->vertices[out_index].uv, uvs_buffer, uvs_byte_stride);
+						uvs_buffer += uvs_byte_stride;
+					}
 
 					positions_buffer += positions_byte_stride;
 					normals_buffer += normals_byte_stride;
 					// colors_buffer += colors_byte_stride; //FCS TODO: Load real colors
-					uvs_buffer += uvs_byte_stride;
 				}
 
 				u8* indices_buffer = primitive->indices->buffer_view->buffer->data;

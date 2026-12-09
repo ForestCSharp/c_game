@@ -1,15 +1,10 @@
-// Default demo scene for c_game (pure declarative entities, constraints, array & scatter).
-
 scene {
 	seed: 1337
-	sun_direction: normalize(vec3(-0.55, 1, 0.4))
+	sun_direction: vec3(-0.454794, 0.826898, 0.330759)
 }
-
-// ---- 3x3 Drop Grid (sphere + box pairs) ----
 
 entity drop_grid {
 	transform {
-		pos: vec3(0, 0, 0)
 	}
 	array {
 		count: vec3(3, 1, 3)
@@ -23,6 +18,7 @@ entity drop_grid_sphere {
 		parent: drop_grid
 	}
 	physics_body {
+		pos: vec3(0, 50, 0)
 		shape: sphere(5)
 		inv_mass: 1
 		elasticity: 0.5
@@ -37,6 +33,7 @@ entity drop_grid_box {
 		parent: drop_grid
 	}
 	physics_body {
+		pos: vec3(0, 60, 0)
 		shape: box(vec3(5, 5, 5))
 		inv_mass: 1
 		elasticity: 0.25
@@ -44,8 +41,6 @@ entity drop_grid_box {
 		color: vec3(1, 1, 0)
 	}
 }
-
-// ---- Single Bouncing Box & Floor ----
 
 entity {
 	physics_body {
@@ -69,66 +64,58 @@ entity floor {
 	}
 }
 
-// ---- Freestanding 4x4x4 Box Stack ----
-
-let box_half = 5
-let box_spacing = box_half * 2 + 0.005
-let stack_offset = box_spacing * 1.5
-
 entity box_stack {
 	physics_body {
-		pos: vec3(-40 - stack_offset, box_half, 35 - stack_offset)
-		shape: box(vec3(box_half, box_half, box_half))
+		pos: vec3(-55.0075, 5, 19.9925)
+		shape: box(vec3(5, 5, 5))
 		inv_mass: 1
-		elasticity: 0
 		friction: 0.8
 		color: vec3(0.2, 0.55, 1)
 	}
 	array {
 		count: vec3(4, 4, 4)
-		offset: vec3(box_spacing, box_spacing, box_spacing)
+		offset: vec3(10.005, 10.005, 10.005)
 		alt_color: vec3(1, 0.55, 0.15)
 	}
 }
 
-// ---- Unlocked Box Chain ----
-
-let chain_shape = box(vec3(5, 5, 5))
-
 entity chain_a_0 {
 	physics_body {
 		pos: vec3(0, 120, 0)
-		shape: chain_shape
+		shape: box(vec3(5, 5, 5))
 		inv_mass: 0
 		elasticity: 1
 		friction: 0.5
 		color: vec3(0, 0, 1)
 	}
 }
+
 entity chain_a_1 {
 	physics_body {
 		pos: vec3(20, 120, 0)
-		shape: chain_shape
+		shape: box(vec3(5, 5, 5))
 		inv_mass: 1
 		elasticity: 1
 		friction: 0.5
 		color: vec3(1, 0, 1)
 	}
 }
+
 entity chain_a_2 {
 	physics_body {
 		pos: vec3(40, 120, 0)
-		shape: chain_shape
+		shape: box(vec3(5, 5, 5))
 		inv_mass: 1
 		elasticity: 1
 		friction: 0.5
 		color: vec3(0, 1, 1)
 	}
 }
+
 entity chain_a_3 {
 	physics_body {
 		pos: vec3(60, 120, 0)
-		shape: chain_shape
+		shape: box(vec3(5, 5, 5))
 		inv_mass: 1
 		elasticity: 1
 		friction: 0.5
@@ -136,46 +123,43 @@ entity chain_a_3 {
 	}
 }
 
-constraint distance { a: chain_a_0, b: chain_a_1, pivot: pos_of(chain_a_0) }
-constraint distance { a: chain_a_1, b: chain_a_2, pivot: pos_of(chain_a_1) }
-constraint distance { a: chain_a_2, b: chain_a_3, pivot: pos_of(chain_a_2) }
-
-// ---- Orientation-Locked Box Chain with Limited Root Hinge ----
-
 entity chain_b_0 {
 	physics_body {
 		pos: vec3(90, 120, 0)
-		shape: chain_shape
+		shape: box(vec3(5, 5, 5))
 		inv_mass: 0
 		elasticity: 1
 		friction: 0.5
 		color: vec3(1, 0.5, 0.1)
 	}
 }
+
 entity chain_b_1 {
 	physics_body {
 		pos: vec3(110, 120, 0)
-		shape: chain_shape
+		shape: box(vec3(5, 5, 5))
 		inv_mass: 1
 		elasticity: 1
 		friction: 0.5
 		color: vec3(1, 0.5, 0.1)
 	}
 }
+
 entity chain_b_2 {
 	physics_body {
 		pos: vec3(130, 120, 0)
-		shape: chain_shape
+		shape: box(vec3(5, 5, 5))
 		inv_mass: 1
 		elasticity: 1
 		friction: 0.5
 		color: vec3(1, 0.5, 0.1)
 	}
 }
+
 entity chain_b_3 {
 	physics_body {
 		pos: vec3(150, 120, 0)
-		shape: chain_shape
+		shape: box(vec3(5, 5, 5))
 		inv_mass: 1
 		elasticity: 1
 		friction: 0.5
@@ -183,28 +167,9 @@ entity chain_b_3 {
 	}
 }
 
-constraint distance { a: chain_b_1, b: chain_b_2, pivot: pos_of(chain_b_1) }
-constraint orientation { a: chain_b_1, b: chain_b_2 }
-constraint distance { a: chain_b_2, b: chain_b_3, pivot: pos_of(chain_b_2) }
-constraint orientation { a: chain_b_2, b: chain_b_3 }
-// Solve the root stop after the outer links have loaded it on each pass.
-constraint hinge {
-	a: chain_b_0
-	b: chain_b_1
-	pivot: vec3(90, 120, 0)
-	axis: vec3(0, 0, 1)
-	limits: vec2(-75, 45)
-}
-
-// ---- Shoulder Constant-Velocity Joint Demo ----
-
-let shoulder_pivot = vec3(180, 120, 0)
-let shoulder_arm_offset = vec3(16, 0, 0)
-let shoulder_spin = vec3(0, 1.5, 0)
-
 entity shoulder_mount {
 	physics_body {
-		pos: shoulder_pivot
+		pos: vec3(180, 120, 0)
 		shape: box(vec3(3, 3, 3))
 		inv_mass: 0
 		color: vec3(0.15, 0.65, 0.55)
@@ -213,9 +178,9 @@ entity shoulder_mount {
 
 entity shoulder_arm {
 	physics_body {
-		pos: shoulder_pivot + shoulder_arm_offset
-		linear_velocity: cross(shoulder_spin, shoulder_arm_offset)
-		angular_velocity: shoulder_spin
+		pos: vec3(196, 120, 0)
+		linear_velocity: vec3(0, 0, -24)
+		angular_velocity: vec3(0, 1.5, 0)
 		shape: box(vec3(9, 3, 3))
 		inv_mass: 1
 		friction: 0.5
@@ -223,25 +188,10 @@ entity shoulder_arm {
 	}
 }
 
-constraint cv {
-	a: shoulder_mount
-	b: shoulder_arm
-	pivot: shoulder_pivot
-	axis: vec3(1, 0, 0)
-	swing_u: vec3(0, 1, 0)
-	limits: vec2(35, 60)
-}
-
-// ---- Ragdoll Demo ----
-
-let ragdoll_pose = quat_axis_angle(vec3(1, 0, 0.4), 18)
-let ragdoll_across = quat_rotate(ragdoll_pose, vec3(1, 0, 0))
-let ragdoll_up = quat_rotate(ragdoll_pose, vec3(0, 1, 0))
-
 entity ragdoll_torso {
 	physics_body {
 		pos: vec3(250, 62, 0)
-		rot: ragdoll_pose
+		rot: quat_axis_angle(vec3(0.928477, 0, 0.371391), 18)
 		shape: box(vec3(10, 16, 6))
 		inv_mass: 0.5
 		friction: 0.8
@@ -251,8 +201,8 @@ entity ragdoll_torso {
 
 entity ragdoll_head {
 	physics_body {
-		pos: local_to_world(ragdoll_torso, vec3(0, 27, 0))
-		rot: ragdoll_pose
+		pos: vec3(246.901, 87.6785, 7.74671)
+		rot: quat_axis_angle(vec3(0.928477, 0, 0.371391), 18)
 		shape: box(vec3(6.8, 6.8, 6.8))
 		inv_mass: 2
 		friction: 0.8
@@ -260,166 +210,97 @@ entity ragdoll_head {
 	}
 }
 
-constraint hinge {
-	a: ragdoll_torso
-	b: ragdoll_head
-	pivot: local_to_world(ragdoll_torso, vec3(0, 19, 0))
-	axis: ragdoll_across
-	limits: vec2(-30, 30)
-}
-
-// Ragdoll Left Side (-X)
 entity ragdoll_l_upper_arm {
 	physics_body {
-		pos: local_to_world(ragdoll_torso, vec3(-21, 10, 0))
-		rot: ragdoll_pose
+		pos: vec3(227.994, 69.1005, 2.51473)
+		rot: quat_axis_angle(vec3(0.928477, 0, 0.371391), 18)
 		shape: box(vec3(6, 3.6, 3.6))
 		inv_mass: 1.8
 		friction: 0.8
 		color: vec3(0.78, 0.56, 1)
 	}
 }
+
 entity ragdoll_l_forearm {
 	physics_body {
-		pos: local_to_world(ragdoll_torso, vec3(-35, 10, 0))
-		rot: ragdoll_pose
+		pos: vec3(214.089, 67.4938, 2.27845)
+		rot: quat_axis_angle(vec3(0.928477, 0, 0.371391), 18)
 		shape: box(vec3(6, 3.6, 3.6))
 		inv_mass: 2.25
 		friction: 0.8
 		color: vec3(0.88, 0.72, 1)
 	}
-}
-constraint cv {
-	a: ragdoll_torso
-	b: ragdoll_l_upper_arm
-	pivot: local_to_world(ragdoll_torso, vec3(-13.6, 10, 0))
-	axis: -ragdoll_across
-	swing_u: ragdoll_up
-	limits: vec2(55, 70)
-}
-constraint hinge {
-	a: ragdoll_l_upper_arm
-	b: ragdoll_l_forearm
-	pivot: local_to_world(ragdoll_torso, vec3(-28, 10, 3.6))
-	axis: ragdoll_up
-	limits: vec2(0, 135)
 }
 
 entity ragdoll_l_thigh {
 	physics_body {
-		pos: local_to_world(ragdoll_torso, vec3(-6.6, -29.5, 0))
-		rot: ragdoll_pose
+		pos: vec3(246.83, 33.1864, -8.57539)
+		rot: quat_axis_angle(vec3(0.928477, 0, 0.371391), 18)
 		shape: box(vec3(4, 7.5, 4))
 		inv_mass: 1.8
 		friction: 0.8
 		color: vec3(0.37, 0.4, 0.83)
 	}
 }
+
 entity ragdoll_l_shin {
 	physics_body {
-		pos: local_to_world(ragdoll_torso, vec3(-6.6, -46.5, 0))
-		rot: ragdoll_pose
+		pos: vec3(248.781, 17.0184, -13.4529)
+		rot: quat_axis_angle(vec3(0.928477, 0, 0.371391), 18)
 		shape: box(vec3(4, 7.5, 4))
 		inv_mass: 2.25
 		friction: 0.8
 		color: vec3(0.52, 0.57, 0.94)
 	}
 }
-constraint hinge {
-	a: ragdoll_torso
-	b: ragdoll_l_thigh
-	pivot: local_to_world(ragdoll_torso, vec3(-6.6, -19, 0))
-	axis: ragdoll_across
-	limits: vec2(-55, 40)
-}
-constraint hinge {
-	a: ragdoll_l_thigh
-	b: ragdoll_l_shin
-	pivot: local_to_world(ragdoll_torso, vec3(-6.6, -38, -4))
-	axis: ragdoll_across
-	limits: vec2(0, 125)
-}
 
-// Ragdoll Right Side (+X)
 entity ragdoll_r_upper_arm {
 	physics_body {
-		pos: local_to_world(ragdoll_torso, vec3(21, 10, 0))
-		rot: ragdoll_pose
+		pos: vec3(269.711, 73.9207, 3.22357)
+		rot: quat_axis_angle(vec3(0.928477, 0, 0.371391), 18)
 		shape: box(vec3(6, 3.6, 3.6))
 		inv_mass: 1.8
 		friction: 0.8
 		color: vec3(0.78, 0.56, 1)
 	}
 }
+
 entity ragdoll_r_forearm {
 	physics_body {
-		pos: local_to_world(ragdoll_torso, vec3(35, 10, 0))
-		rot: ragdoll_pose
+		pos: vec3(283.616, 75.5274, 3.45985)
+		rot: quat_axis_angle(vec3(0.928477, 0, 0.371391), 18)
 		shape: box(vec3(6, 3.6, 3.6))
 		inv_mass: 2.25
 		friction: 0.8
 		color: vec3(0.88, 0.72, 1)
 	}
 }
-constraint cv {
-	a: ragdoll_torso
-	b: ragdoll_r_upper_arm
-	pivot: local_to_world(ragdoll_torso, vec3(13.6, 10, 0))
-	axis: ragdoll_across
-	swing_u: ragdoll_up
-	limits: vec2(55, 70)
-}
-constraint hinge {
-	a: ragdoll_r_upper_arm
-	b: ragdoll_r_forearm
-	pivot: local_to_world(ragdoll_torso, vec3(28, 10, 3.6))
-	axis: -ragdoll_up
-	limits: vec2(0, 135)
-}
 
 entity ragdoll_r_thigh {
 	physics_body {
-		pos: local_to_world(ragdoll_torso, vec3(6.6, -29.5, 0))
-		rot: ragdoll_pose
+		pos: vec3(259.941, 34.7013, -8.35261)
+		rot: quat_axis_angle(vec3(0.928477, 0, 0.371391), 18)
 		shape: box(vec3(4, 7.5, 4))
 		inv_mass: 1.8
 		friction: 0.8
 		color: vec3(0.37, 0.4, 0.83)
 	}
 }
+
 entity ragdoll_r_shin {
 	physics_body {
-		pos: local_to_world(ragdoll_torso, vec3(6.6, -46.5, 0))
-		rot: ragdoll_pose
+		pos: vec3(261.892, 18.5333, -13.2302)
+		rot: quat_axis_angle(vec3(0.928477, 0, 0.371391), 18)
 		shape: box(vec3(4, 7.5, 4))
 		inv_mass: 2.25
 		friction: 0.8
 		color: vec3(0.52, 0.57, 0.94)
 	}
 }
-constraint hinge {
-	a: ragdoll_torso
-	b: ragdoll_r_thigh
-	pivot: local_to_world(ragdoll_torso, vec3(6.6, -19, 0))
-	axis: ragdoll_across
-	limits: vec2(-55, 40)
-}
-constraint hinge {
-	a: ragdoll_r_thigh
-	b: ragdoll_r_shin
-	pivot: local_to_world(ragdoll_torso, vec3(6.6, -38, -4))
-	axis: ragdoll_across
-	limits: vec2(0, 125)
-}
-
-// ---- Motor Demo ----
-
-let motor_base = vec3(345, 0, 0)
-let motor_axle = motor_base + vec3(0, 27, 5)
 
 entity motor_stand {
 	physics_body {
-		pos: motor_base + vec3(0, 14, 0)
+		pos: vec3(345, 14, 0)
 		shape: box(vec3(3, 14, 2))
 		inv_mass: 0
 		color: vec3(0.3, 0.35, 0.4)
@@ -428,7 +309,7 @@ entity motor_stand {
 
 entity motor_paddle {
 	physics_body {
-		pos: motor_axle + vec3(4, 0, 0)
+		pos: vec3(349, 27, 5)
 		shape: box(vec3(16, 2, 2))
 		inv_mass: 0.2
 		elasticity: 0.2
@@ -437,17 +318,9 @@ entity motor_paddle {
 	}
 }
 
-constraint motor {
-	a: motor_stand
-	b: motor_paddle
-	pivot: motor_axle
-	axis: vec3(0, 0, 1)
-	speed: 2
-}
-
 entity motor_ball {
 	physics_body {
-		pos: motor_axle + vec3(12, 14, 0)
+		pos: vec3(357, 41, 5)
 		shape: sphere(3)
 		inv_mass: 1
 		elasticity: 0.5
@@ -456,27 +329,23 @@ entity motor_ball {
 	}
 }
 
-// ---- Moving Platform Demo ----
-
-let platform_start = vec3(420, 9, 0)
-
 entity moving_platform {
 	physics_body {
-		pos: platform_start
+		pos: vec3(420, 9, 0)
 		shape: box(vec3(14, 2, 10))
 		inv_mass: 0
 		friction: 1
+		color: vec3(0.15, 0.42, 0.85)
 		mover {
 			travel: vec3(32, 0, 0)
 			period: 10
 		}
-		color: vec3(0.15, 0.42, 0.85)
 	}
 }
 
 entity platform_box {
 	physics_body {
-		pos: platform_start + vec3(0, 5, 0)
+		pos: vec3(420, 14, 0)
 		shape: box(vec3(4, 3, 4))
 		inv_mass: 1
 		friction: 0.95
@@ -484,20 +353,14 @@ entity platform_box {
 	}
 }
 
-// ---- Convex Hull Bodies ----
-
-let tet_s = 15
-let tet_a = tet_s / (2 * sqrt(2))
-let tet_half_s = tet_s * 0.5
-
 entity {
 	physics_body {
 		pos: vec3(0, 5, 0)
 		shape: convex([
-			vec3( tet_half_s,  0,          -tet_a),
-			vec3(-tet_half_s,  0,          -tet_a),
-			vec3( 0,           tet_half_s,  tet_a),
-			vec3( 0,          -tet_half_s,  tet_a),
+			vec3(7.5, 0, -5.3033),
+			vec3(-7.5, 0, -5.3033),
+			vec3(0, 7.5, 5.3033),
+			vec3(0, -7.5, 5.3033),
 		])
 		inv_mass: 1
 		elasticity: 0.75
@@ -506,22 +369,18 @@ entity {
 	}
 }
 
-let cw = 5
-let ch = 5
-let cd = 5
-
 entity {
 	physics_body {
 		pos: vec3(-50, 50, 0)
 		shape: convex([
-			vec3(-cw, -ch,  cd),
-			vec3( cw, -ch,  cd),
-			vec3(-cw,  ch,  cd),
-			vec3( cw,  ch,  cd),
-			vec3(-cw, -ch, -cd),
-			vec3( cw, -ch, -cd),
-			vec3(-cw,  ch, -cd),
-			vec3( cw,  ch, -cd),
+			vec3(-5, 5, -5),
+			vec3(5, -5, 5),
+			vec3(-5, -5, 5),
+			vec3(-5, 5, 5),
+			vec3(5, 5, 5),
+			vec3(-5, -5, -5),
+			vec3(5, -5, -5),
+			vec3(5, 5, -5),
 		])
 		inv_mass: 1
 		elasticity: 1
@@ -530,26 +389,21 @@ entity {
 	}
 }
 
-// ---- Player Character Hierarchy ----
-
-let char_pos = vec3(0, 75, 150)
-let char_scale = vec3(5, 5, 5)
-
 entity player_root {
 	transform {
-		pos: char_pos
-		scale: char_scale
-	}
-	physics_body {
-		pos: char_pos + vec3(0, -4.5 * char_scale.y, 0)
-		shape: box(vec3(4.5, 8, 4.5) * char_scale)
-		inv_mass: 0
-		elasticity: 0
-		friction: 0.8
-		debug_draw: false
+		pos: vec3(0, 75, 150)
+		scale: vec3(5, 5, 5)
 	}
 	player_control {
 		move_speed: 200
+	}
+	physics_body {
+		pos: vec3(0, 52.5, 150)
+		shape: box(vec3(22.5, 40, 22.5))
+		inv_mass: 0
+		friction: 0.8
+		color: vec3(1, 1, 1)
+		debug_draw: false
 	}
 }
 
@@ -605,8 +459,8 @@ entity player_legs {
 
 entity camera_root {
 	transform {
-		pos: char_pos
-		rot: quat_axis_angle(vec3(1, 0, 0), -15)
+		pos: vec3(0, 75, 150)
+		rot: quat_axis_angle(vec3(-1, 0, 0), 15)
 	}
 }
 
@@ -617,20 +471,20 @@ entity main_camera {
 	}
 	camera {
 		up: vec3(0, 1, 0)
-		forward: vec3(0, 0, 1)
+		forward: vec3(0, -0.258819, -0.965926)
 		fov: 60
 	}
 }
 
-// ---- Animated Crowd (Scatter Component) ----
-
 entity cesium_crowd {
 	transform {
 		pos: vec3(0, 500, -1000)
-		scale: 40
+		scale: vec3(40, 40, 40)
 	}
 	animated_model {
 		path: "data/meshes/cesium_man.glb"
+		rate: 1.15166
+		start_time: 1.18367
 		cast_shadows: false
 	}
 	scatter {
@@ -639,4 +493,158 @@ entity cesium_crowd {
 		seed: 1337
 		anim_rate_range: vec2(0.0001, 5)
 	}
+}
+
+entity {
+	transform {
+		pos: vec3(-208.029, 2.76105, 27.6823)
+		scale: vec3(469.506, 469.506, 469.506)
+	}
+	static_model {
+		path: "data/meshes/pica_pica_pallet.glb"
+	}
+}
+
+constraint distance {
+	a: chain_a_0
+	b: chain_a_1
+	anchor_a: vec3(0, 0, 0)
+	anchor_b: vec3(-20, 0, 0)
+}
+
+constraint distance {
+	a: chain_a_1
+	b: chain_a_2
+	anchor_a: vec3(0, 0, 0)
+	anchor_b: vec3(-20, 0, 0)
+}
+
+constraint distance {
+	a: chain_a_2
+	b: chain_a_3
+	anchor_a: vec3(0, 0, 0)
+	anchor_b: vec3(-20, 0, 0)
+}
+
+constraint distance {
+	a: chain_b_1
+	b: chain_b_2
+	anchor_a: vec3(0, 0, 0)
+	anchor_b: vec3(-20, 0, 0)
+}
+
+constraint orientation {
+	a: chain_b_1
+	b: chain_b_2
+}
+
+constraint distance {
+	a: chain_b_2
+	b: chain_b_3
+	anchor_a: vec3(0, 0, 0)
+	anchor_b: vec3(-20, 0, 0)
+}
+
+constraint orientation {
+	a: chain_b_2
+	b: chain_b_3
+}
+
+constraint hinge {
+	a: chain_b_0
+	b: chain_b_1
+	pivot: vec3(90, 120, 0)
+	axis: vec3(0, 0, 1)
+	limits: vec2(-75, 45)
+}
+
+constraint cv {
+	a: shoulder_mount
+	b: shoulder_arm
+	pivot: vec3(180, 120, 0)
+	axis: vec3(1, 0, 0)
+	swing_u: vec3(0, 1, 0)
+	limits: vec2(35, 60)
+}
+
+constraint hinge {
+	a: ragdoll_torso
+	b: ragdoll_head
+	pivot: vec3(247.819, 80.0701, 5.45139)
+	axis: vec3(0.993249, 0.114766, 0.0168771)
+	limits: vec2(-30, 30)
+}
+
+constraint cv {
+	a: ragdoll_torso
+	b: ragdoll_l_upper_arm
+	pivot: vec3(235.344, 69.9497, 2.63962)
+	axis: vec3(-0.993249, -0.114766, -0.0168771)
+	swing_u: vec3(-0.114766, 0.951057, 0.286915)
+	limits: vec2(55, 70)
+}
+
+constraint hinge {
+	a: ragdoll_l_upper_arm
+	b: ragdoll_l_forearm
+	pivot: vec3(221.102, 67.2642, 5.8447)
+	axis: vec3(-0.114766, 0.951057, 0.286915)
+	limits: vec2(0, 135)
+}
+
+constraint hinge {
+	a: ragdoll_torso
+	b: ragdoll_l_thigh
+	pivot: vec3(245.625, 43.1725, -5.56278)
+	axis: vec3(0.993249, 0.114766, 0.0168771)
+	limits: vec2(-55, 40)
+}
+
+constraint hinge {
+	a: ragdoll_l_thigh
+	b: ragdoll_l_shin
+	pivot: vec3(247.738, 26.2501, -14.8454)
+	axis: vec3(0.993249, 0.114766, 0.0168771)
+	limits: vec2(0, 125)
+}
+
+constraint cv {
+	a: ragdoll_torso
+	b: ragdoll_r_upper_arm
+	pivot: vec3(262.361, 73.0714, 3.09868)
+	axis: vec3(0.993249, 0.114766, 0.0168771)
+	swing_u: vec3(-0.114766, 0.951057, 0.286915)
+	limits: vec2(55, 70)
+}
+
+constraint hinge {
+	a: ragdoll_r_upper_arm
+	b: ragdoll_r_forearm
+	pivot: vec3(276.724, 73.6911, 6.78982)
+	axis: vec3(0.114766, -0.951057, -0.286915)
+	limits: vec2(0, 135)
+}
+
+constraint hinge {
+	a: ragdoll_torso
+	b: ragdoll_r_thigh
+	pivot: vec3(258.736, 44.6874, -5.34)
+	axis: vec3(0.993249, 0.114766, 0.0168771)
+	limits: vec2(-55, 40)
+}
+
+constraint hinge {
+	a: ragdoll_r_thigh
+	b: ragdoll_r_shin
+	pivot: vec3(260.849, 27.765, -14.6226)
+	axis: vec3(0.993249, 0.114766, 0.0168771)
+	limits: vec2(0, 125)
+}
+
+constraint motor {
+	a: motor_stand
+	b: motor_paddle
+	pivot: vec3(345, 27, 5)
+	axis: vec3(0, 0, 1)
+	speed: 2
 }
