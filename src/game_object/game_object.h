@@ -118,6 +118,7 @@ struct {\
 //FCS TODO: Function to compact GameObject and Component arrays (properly fixes up references...)
 
 typedef struct {i64 idx; } GameObjectHandle;
+declare_optional_type(GameObjectHandle);
 
 typedef struct AttachmentPoint
 {

@@ -193,6 +193,7 @@ typedef struct PhysicsBody
 	real friction;
 
 	GpuVec3 debug_color;
+	bool hide_debug_draw;
 	PhysicsLinearMover mover;
 
 } PhysicsBody;

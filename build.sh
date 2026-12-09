@@ -17,6 +17,7 @@ export MVK_DEBUG=1
 
 mac_backend="vk_molten"
 fixed_precision=0
+scene_path=""
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -28,13 +29,26 @@ while [[ $# -gt 0 ]]; do
             mac_backend="$2"
             shift 2
             ;;
+        -s|--scene)
+            if [[ $# -lt 2 ]]; then
+                echo "Missing value for $1"
+                echo "Usage: $0 [-fixed_precision] [-mb|--mac_backend <metal|vk_molten|vk_kosmic>] [-s|--scene <path|name>]"
+                exit 1
+            fi
+            scene_path="$2"
+            shift 2
+            ;;
         *)
             echo "Unknown option: $1"
-            echo "Usage: $0 [-fixed_precision] [-mb|--mac_backend <metal|vk_molten|vk_kosmic>]"
+            echo "Usage: $0 [-fixed_precision] [-mb|--mac_backend <metal|vk_molten|vk_kosmic>] [-s|--scene <path|name>]"
             exit 1
             ;;
     esac
 done
+
+if [ -n "$scene_path" ] && [ ! -f "$scene_path" ] && [ -f "data/scenes/${scene_path}.scene" ]; then
+    scene_path="data/scenes/${scene_path}.scene"
+fi
 
 case $mac_backend in
     metal|mtl)
@@ -126,7 +140,11 @@ if [ $machine = Mac ]; then
 			$portability_define
 	fi
 
-	./bin/game
+	if [ -n "$scene_path" ]; then
+		./bin/game "$scene_path"
+	else
+		./bin/game
+	fi
 
 elif [ $machine = MinGW ]; then
 
@@ -141,6 +159,10 @@ elif [ $machine = MinGW ]; then
         -$optim_define \
 		-D $render_backend_define
 
-	./bin/game.exe
+	if [ -n "$scene_path" ]; then
+		./bin/game.exe "$scene_path"
+	else
+		./bin/game.exe
+	fi
 fi
 

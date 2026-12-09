@@ -18,6 +18,7 @@
 #include "model/static_model.h"
 #include "model/animated_model.h"
 #include "game_object/game_object.h"
+#include "scene/scene.h"
 #include "uniforms.h"
 #include "gui.h"
 #include "deferred.h"
@@ -28,7 +29,6 @@
 
 typedef struct AnimationUpdateTaskData
 {
-	AnimatedModel* animated_model;
 	real delta_time;
 	real global_animation_rate;
 	u32 frame_index;
@@ -38,7 +38,6 @@ typedef struct AnimationUpdateTaskData
 void animation_update_task(void* in_arg)
 {
 	AnimationUpdateTaskData* task_data = (AnimationUpdateTaskData*) in_arg;
-	AnimatedModel* animated_model = task_data->animated_model;
 	const real delta_time = task_data->delta_time;
 	const real global_animation_rate = task_data->global_animation_rate;
 
@@ -47,6 +46,7 @@ void animation_update_task(void* in_arg)
 		AnimatedModelComponent* animated_model_component = task_data->components_to_update[component_idx];	
 		if (animated_model_component)
 		{
+			AnimatedModel* animated_model = &animated_model_component->animated_model;
 			real anim_delta = real_mul(delta_time, real_mul(animated_model_component->animation_rate, global_animation_rate));
 			animated_model_component->current_anim_time = real_add(animated_model_component->current_anim_time, anim_delta);
 			if (real_gt(animated_model_component->current_anim_time, animated_model->baked_animation.end_time))
@@ -89,178 +89,36 @@ static Vec3 character_collider_center(TRS root)
 	return vec3_add(root.translation, vec3_new(REAL_ZERO, real_mul(REAL(-4.5), root.scale.y), REAL_ZERO));
 }
 
-void character_create(GameObjectManager* game_object_manager_ptr, GpuDevice* in_gpu_device, Character* out_character)
+static bool character_bind(const Scene* scene, Character* out_character)
 {
-	assert(out_character != NULL);
+	assert(scene != NULL && out_character != NULL);
+	*out_character = (Character){0};
 
-	const Vec3 character_root_position = vec3_new(REAL_INT(0), REAL_INT(75), REAL_INT(150));
-
-	GameObjectHandle root_object_handle			= ADD_OBJECT(game_object_manager_ptr);
-	GameObjectHandle body_object_handle			= ADD_OBJECT(game_object_manager_ptr);
-	GameObjectHandle head_object_handle			= ADD_OBJECT(game_object_manager_ptr);
-	GameObjectHandle legs_object_handle			= ADD_OBJECT(game_object_manager_ptr);	
-	GameObjectHandle left_arm_object_handle		= ADD_OBJECT(game_object_manager_ptr);
-	GameObjectHandle right_arm_object_handle	= ADD_OBJECT(game_object_manager_ptr);
-	GameObjectHandle camera_root_object_handle	= ADD_OBJECT(game_object_manager_ptr);
-	GameObjectHandle camera_object_handle		= ADD_OBJECT(game_object_manager_ptr);
-	{	// Set up Main character hierarchy
-		TransformComponent root_transform = {
-			.trs = {
-				.scale = vec3_new(REAL_INT(5), REAL_INT(5), REAL_INT(5)),
-				.rotation = quat_identity,
-				.translation = character_root_position,
-			},
-			.parent = {},
-		};
-		OBJECT_CREATE_COMPONENT(TransformComponent, game_object_manager_ptr, root_object_handle, root_transform);
-		const Vec3 collider_half_extents = vec3_mul_componentwise(vec3_new(REAL(4.5), REAL_INT(8), REAL(4.5)), root_transform.trs.scale);
-		const PhysicsBody collider = {
-			.position = character_collider_center(root_transform.trs),
-			.orientation = quat_identity,
-			.shape = { .type = SHAPE_TYPE_BOX, .box = box_shape_create(collider_half_extents) },
-			.inverse_mass = REAL_ZERO,
-			.elasticity = REAL_ZERO,
-			.friction = REAL(0.8),
-		};
-		OBJECT_CREATE_COMPONENT(PhysicsBodyComponent, game_object_manager_ptr, root_object_handle, &collider);
-
-		PlayerControlComponent player_control = {
-			.move_speed = REAL_INT(200),
-		};
-		OBJECT_CREATE_COMPONENT(PlayerControlComponent, game_object_manager_ptr, root_object_handle, player_control);
-
-		StaticModel body_static_model;
-		assert(static_model_load("data/meshes/StarterMech_Body.glb", in_gpu_device, &body_static_model));
-		StaticModelComponent body_model_component_data = {.static_model = body_static_model, };
-		OBJECT_CREATE_COMPONENT(StaticModelComponent, game_object_manager_ptr, body_object_handle, body_model_component_data);
-
-		TransformComponent body_transform = {
-			.trs = {
-				.scale = vec3_one,
-				.rotation = quat_identity,
-				.translation = vec3_zero,
-			},
-			.parent = optional_init({
-				.object_handle = root_object_handle,
-				.name = optional_none(),	
-			}),
-		};
-		OBJECT_CREATE_COMPONENT(TransformComponent, game_object_manager_ptr, body_object_handle, body_transform);
-
-		StaticModel head_static_model;
-		assert(static_model_load("data/meshes/StarterMech_Head.glb", in_gpu_device, &head_static_model));
-		StaticModelComponent head_model_component_data = {.static_model = head_static_model, };
-		OBJECT_CREATE_COMPONENT(StaticModelComponent, game_object_manager_ptr, head_object_handle, head_model_component_data);
-
-		TransformComponent head_transform = {
-			.trs = {
-				.scale = vec3_one,
-				.rotation = quat_identity,
-				.translation = vec3_new(REAL_ZERO, REAL(2.5), REAL_ZERO),
-			},
-			.parent = optional_init({
-				.object_handle = body_object_handle,
-				.name = optional_none(),
-			}),
-		};
-		OBJECT_CREATE_COMPONENT(TransformComponent, game_object_manager_ptr, head_object_handle, head_transform);
-
-		StaticModel arm_static_model;
-		assert(static_model_load("data/meshes/StarterMech_Arm.glb", in_gpu_device, &arm_static_model));
-		StaticModelComponent arm_model_component_data = {.static_model = arm_static_model, };
-		
-		// Left Arm
-		OBJECT_CREATE_COMPONENT(StaticModelComponent, game_object_manager_ptr, left_arm_object_handle, arm_model_component_data);
-
-		TransformComponent left_arm_transform = {
-			.trs = {
-				.scale = vec3_one,
-				.rotation = quat_identity,
-				.translation = vec3_new(REAL(3.25), REAL_ZERO, REAL_ZERO),
-			},
-			.parent = optional_init({
-				.object_handle = body_object_handle,
-				.name = optional_none(),
-			}),
-		};
-		OBJECT_CREATE_COMPONENT(TransformComponent, game_object_manager_ptr, left_arm_object_handle, left_arm_transform);
-
-		// Right Arm
-		OBJECT_CREATE_COMPONENT(StaticModelComponent, game_object_manager_ptr, right_arm_object_handle, arm_model_component_data);
-
-		TransformComponent right_arm_transform = {
-			.trs = {
-				.scale = vec3_one,
-				.rotation = quat_identity,
-				.translation = vec3_new(REAL(-3.25), REAL_ZERO, REAL_ZERO),
-			},
-			.parent = optional_init({
-				.object_handle = body_object_handle,
-				.name = optional_none(),
-			}),
-		};
-		OBJECT_CREATE_COMPONENT(TransformComponent, game_object_manager_ptr, right_arm_object_handle, right_arm_transform);
-
-		StaticModel legs_static_model;
-		assert(static_model_load("data/meshes/StarterMech_Legs.glb", in_gpu_device, &legs_static_model));
-		StaticModelComponent legs_model_component_data = {.static_model = legs_static_model, };
-		OBJECT_CREATE_COMPONENT(StaticModelComponent, game_object_manager_ptr, legs_object_handle, legs_model_component_data);
-
-		TransformComponent legs_transform = {
-			.trs = {
-				.scale = vec3_one,
-				.rotation = quat_identity,
-				.translation = vec3_new(REAL_ZERO, REAL(-4.5), REAL_ZERO),
-			},
-			.parent = optional_init({
-				.object_handle = body_object_handle,
-				.ignore_rotation = true,
-				.name = optional_none(),
-			}),
-		};
-		OBJECT_CREATE_COMPONENT(TransformComponent, game_object_manager_ptr, legs_object_handle, legs_transform);
-
-		TransformComponent cam_root_transform = {
-			.trs = {
-				.scale = vec3_one,
-				.rotation = quat_new(vec3_new(REAL_ONE, REAL_ZERO, REAL_ZERO), degrees_to_radians(REAL_INT(-15))),
-				.translation = character_root_position,
-			},
-		};
-		OBJECT_CREATE_COMPONENT(TransformComponent, game_object_manager_ptr, camera_root_object_handle, cam_root_transform);
-
-		// Camera Setup
-		TransformComponent cam_transform = {
-			.trs = {
-				.scale = vec3_one,
-				.rotation = quat_identity,
-				.translation = vec3_new(REAL_ZERO, REAL_ZERO, REAL_INT(200)),
-			},
-			.parent = optional_init({
-				.object_handle = camera_root_object_handle,
-				.name = optional_none(),
-			}),
-		};
-		OBJECT_CREATE_COMPONENT(TransformComponent, game_object_manager_ptr, camera_object_handle, cam_transform);
-		CameraComponent cam_component_data = {
-			.camera_up = vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO),
-			.camera_forward = vec3_new(REAL_ZERO, REAL_ZERO, REAL_ONE),
-			.fov = 60.0f,
-		};
-		OBJECT_CREATE_COMPONENT(CameraComponent, game_object_manager_ptr, camera_object_handle, cam_component_data);
+	const optional(GameObjectHandle) root = scene_find_entity(scene, "player_root");
+	const optional(GameObjectHandle) legs = scene_find_entity(scene, "player_legs");
+	const optional(GameObjectHandle) cam_root = scene_find_entity(scene, "camera_root");
+	const optional(GameObjectHandle) camera = scene_find_entity(scene, "main_camera");
+	if (!optional_is_set(root) || !optional_is_set(legs) || !optional_is_set(cam_root) || !optional_is_set(camera))
+	{
+		printf("Scene is missing required character entities (player_root, player_legs, camera_root, main_camera)\n");
+		return false;
 	}
 
-	//FCS TODO: Leaking the StaticModels by not adding them to this struct and cleaning them up later
-	*out_character = (Character) {
-		.root_object_handle	= root_object_handle,
-		.body_object_handle	= body_object_handle,
-		.head_object_handle = head_object_handle,
-		.legs_object_handle = legs_object_handle,
-		.left_arm_object_handle	= left_arm_object_handle,
-		.right_arm_object_handle = right_arm_object_handle,
-		.camera_root_object_handle = camera_root_object_handle,
-		.camera_object_handle =	camera_object_handle,
-	};
+	out_character->root_object_handle = optional_get(root);
+	out_character->legs_object_handle = optional_get(legs);
+	out_character->camera_root_object_handle = optional_get(cam_root);
+	out_character->camera_object_handle = optional_get(camera);
+
+	const optional(GameObjectHandle) body = scene_find_entity(scene, "player_body");
+	const optional(GameObjectHandle) head = scene_find_entity(scene, "player_head");
+	const optional(GameObjectHandle) left_arm = scene_find_entity(scene, "player_left_arm");
+	const optional(GameObjectHandle) right_arm = scene_find_entity(scene, "player_right_arm");
+	if (optional_is_set(body))      { out_character->body_object_handle = optional_get(body); }
+	if (optional_is_set(head))      { out_character->head_object_handle = optional_get(head); }
+	if (optional_is_set(left_arm))  { out_character->left_arm_object_handle = optional_get(left_arm); }
+	if (optional_is_set(right_arm)) { out_character->right_arm_object_handle = optional_get(right_arm); }
+
+	return true;
 }
 
 typedef struct CharacterUpdateData
@@ -423,187 +281,6 @@ void character_update(CharacterUpdateData* in_update_data)
 // FCS TODO:
 // need to n-buffer resources for frames in flight... (joint matrices still left to do)
 
-static void spawn_box_chain(GameObjectManager* manager, Vec3 origin, bool lock_orientation)
-{
-	const GpuVec3 colors[] = {
-		{0, 0, 1},
-		{1, 0, 1},
-		{0, 1, 1},
-		{1, 1, 0},
-	};
-	const Shape shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(5), REAL_INT(5), REAL_INT(5)))};
-	PhysicsScene* scene = &manager->physics_scene;
-	PhysicsBody* links[ARRAY_COUNT(colors)];
-	for (i32 i = 0; i < ARRAY_COUNT(colors); ++i)
-	{
-		links[i] = game_object_spawn_physics_body(manager, &(PhysicsBody){
-			.position = vec3_add(origin, vec3_new(REAL_INT(20 * i), REAL_ZERO, REAL_ZERO)),
-			.orientation = quat_identity,
-			.shape = shape,
-			.inverse_mass = i == 0 ? REAL_ZERO : REAL_ONE,
-			.elasticity = REAL_ONE,
-			.friction = REAL_HALF,
-			.debug_color = lock_orientation ? (GpuVec3){1, 0.5f, 0.1f} : colors[i],
-		});
-	}
-
-	const i32 first_distance_link = lock_orientation ? 2 : 1;
-	for (i32 i = first_distance_link; i < ARRAY_COUNT(links); ++i)
-	{
-		PhysicsBody* previous = links[i - 1];
-		PhysicsBody* link = links[i];
-		const Vec3 pivot = previous->position;
-		PhysicsConstraint distance = physics_constraint_distance_init(scene);
-		distance.body_a = previous;
-		distance.body_b = link;
-		distance.anchor_a = physics_body_world_to_local_space(previous, pivot);
-		distance.anchor_b = physics_body_world_to_local_space(link, pivot);
-		physics_scene_add_constraint(scene, &distance);
-		if (lock_orientation)
-		{
-			PhysicsConstraint lock = physics_constraint_orientation_init(previous, link);
-			physics_scene_add_constraint(scene, &lock);
-		}
-	}
-
-	// Solve the root stop after the outer links have loaded it on each pass.
-	if (lock_orientation)
-	{
-		PhysicsConstraint hinge = physics_constraint_limited_hinge_init(links[0], links[1],
-			origin, vec3_new(REAL_ZERO, REAL_ZERO, REAL_ONE), degrees_to_radians(REAL_INT(-75)), degrees_to_radians(REAL_INT(45)));
-		physics_scene_add_constraint(scene, &hinge);
-	}
-}
-
-static void spawn_shoulder_demo(GameObjectManager* manager)
-{
-	const Vec3 pivot = vec3_new(REAL_INT(180), REAL_INT(120), REAL_ZERO);
-	PhysicsBody* mount = game_object_spawn_physics_body(manager, &(PhysicsBody){
-		.position = pivot, .orientation = quat_identity,
-		.shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(3), REAL_INT(3), REAL_INT(3)))},
-		.debug_color = (GpuVec3){0.15f, 0.65f, 0.55f},
-	});
-	const Vec3 arm_offset = vec3_new(REAL_INT(16), REAL_ZERO, REAL_ZERO);
-	const Vec3 spin = vec3_new(REAL_ZERO, REAL(1.5), REAL_ZERO);
-	PhysicsBody* arm = game_object_spawn_physics_body(manager, &(PhysicsBody){
-		.position = vec3_add(pivot, arm_offset), .orientation = quat_identity,
-		.linear_velocity = vec3_cross(spin, arm_offset), .angular_velocity = spin,
-		.inverse_mass = REAL_ONE, .friction = REAL_HALF,
-		.shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(9), REAL_INT(3), REAL_INT(3)))},
-		.debug_color = (GpuVec3){0.25f, 1, 0.8f},
-	});
-	PhysicsConstraint shoulder = physics_constraint_limited_cv_init(mount, arm, pivot,
-		vec3_new(REAL_ONE, REAL_ZERO, REAL_ZERO), vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO),
-		vec2_new(degrees_to_radians(REAL_INT(35)), degrees_to_radians(REAL_INT(60))));
-	physics_scene_add_constraint(&manager->physics_scene, &shoulder);
-}
-
-static PhysicsBody* spawn_ragdoll_box(GameObjectManager* manager, Vec3 center, Quat orientation,
-	Vec3 half_extents, real inverse_mass, GpuVec3 color)
-{
-	return game_object_spawn_physics_body(manager, &(PhysicsBody){
-		.position = center, .orientation = orientation,
-		.shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(half_extents)},
-		.inverse_mass = inverse_mass, .friction = REAL(0.8), .debug_color = color,
-	});
-}
-
-static void spawn_ragdoll_demo(GameObjectManager* manager, Vec3 origin)
-{
-	PhysicsScene* scene = &manager->physics_scene;
-	// Tilt the whole starting pose so one foot hits first and the joints take a load.
-	const Quat pose = quat_new(vec3_new(REAL_ONE, REAL_ZERO, REAL(0.4)), degrees_to_radians(REAL_INT(18)));
-	const Vec3 across = quat_rotate_vec3(pose, vec3_new(REAL_ONE, REAL_ZERO, REAL_ZERO));
-	const Vec3 up = quat_rotate_vec3(pose, vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO));
-	PhysicsBody* torso = spawn_ragdoll_box(manager, origin, pose,
-		vec3_new(REAL_INT(10), REAL_INT(16), REAL_INT(6)), REAL_HALF, (GpuVec3){0.55f, 0.28f, 0.85f});
-	PhysicsBody* head = spawn_ragdoll_box(manager,
-		physics_body_local_to_world_space(torso, vec3_new(REAL_ZERO, REAL_INT(27), REAL_ZERO)), pose,
-		vec3_new(REAL(6.8), REAL(6.8), REAL(6.8)), REAL_TWO, (GpuVec3){1, 0.82f, 0.57f});
-	const Vec3 neck_pivot = physics_body_local_to_world_space(torso, vec3_new(REAL_ZERO, REAL_INT(19), REAL_ZERO));
-	PhysicsConstraint neck = physics_constraint_limited_hinge_init(torso, head, neck_pivot, across,
-		degrees_to_radians(REAL_INT(-30)), degrees_to_radians(REAL_INT(30)));
-	physics_scene_add_constraint(scene, &neck);
-
-	for (i32 side = -1; side <= 1; side += 2)
-	{
-		PhysicsBody* upper_arm = spawn_ragdoll_box(manager,
-			physics_body_local_to_world_space(torso, vec3_new(REAL_INT(side * 21), REAL_INT(10), REAL_ZERO)), pose,
-			vec3_new(REAL_INT(6), REAL(3.6), REAL(3.6)), REAL(1.8), (GpuVec3){0.78f, 0.56f, 1});
-		PhysicsBody* forearm = spawn_ragdoll_box(manager,
-			physics_body_local_to_world_space(torso, vec3_new(REAL_INT(side * 35), REAL_INT(10), REAL_ZERO)), pose,
-			vec3_new(REAL_INT(6), REAL(3.6), REAL(3.6)), REAL(2.25), (GpuVec3){0.88f, 0.72f, 1});
-		const Vec3 shoulder_pivot = physics_body_local_to_world_space(torso, vec3_new(real_mul_i32(REAL(13.6), side), REAL_INT(10), REAL_ZERO));
-		PhysicsConstraint shoulder = physics_constraint_limited_cv_init(torso, upper_arm, shoulder_pivot,
-			vec3_scale(across, REAL_INT(side)), up, vec2_new(degrees_to_radians(REAL_INT(55)), degrees_to_radians(REAL_INT(70))));
-		physics_scene_add_constraint(scene, &shoulder);
-
-		// Put the elbow on the front edge so the forearm can fold forward past 90 degrees.
-		const Vec3 elbow_pivot = physics_body_local_to_world_space(torso, vec3_new(REAL_INT(side * 28), REAL_INT(10), REAL(3.6)));
-		PhysicsConstraint elbow = physics_constraint_limited_hinge_init(upper_arm, forearm,
-			elbow_pivot, vec3_scale(up, REAL_INT(-side)), REAL_ZERO, degrees_to_radians(REAL_INT(135)));
-		physics_scene_add_constraint(scene, &elbow);
-
-		const real leg_x = real_mul_i32(REAL(6.6), side);
-		PhysicsBody* thigh = spawn_ragdoll_box(manager,
-			physics_body_local_to_world_space(torso, vec3_new(leg_x, REAL(-29.5), REAL_ZERO)), pose,
-			vec3_new(REAL_INT(4), REAL(7.5), REAL_INT(4)), REAL(1.8), (GpuVec3){0.37f, 0.4f, 0.83f});
-		PhysicsBody* shin = spawn_ragdoll_box(manager,
-			physics_body_local_to_world_space(torso, vec3_new(leg_x, REAL(-46.5), REAL_ZERO)), pose,
-			vec3_new(REAL_INT(4), REAL(7.5), REAL_INT(4)), REAL(2.25), (GpuVec3){0.52f, 0.57f, 0.94f});
-		const Vec3 hip_pivot = physics_body_local_to_world_space(torso, vec3_new(leg_x, REAL_INT(-19), REAL_ZERO));
-		PhysicsConstraint hip = physics_constraint_limited_hinge_init(torso, thigh, hip_pivot, across,
-			degrees_to_radians(REAL_INT(-55)), degrees_to_radians(REAL_INT(40)));
-		physics_scene_add_constraint(scene, &hip);
-		const Vec3 knee_pivot = physics_body_local_to_world_space(torso, vec3_new(leg_x, REAL_INT(-38), REAL_INT(-4)));
-		PhysicsConstraint knee = physics_constraint_limited_hinge_init(thigh, shin,
-			knee_pivot, across, REAL_ZERO, degrees_to_radians(REAL_INT(125)));
-		physics_scene_add_constraint(scene, &knee);
-	}
-}
-
-static void spawn_motor_demo(GameObjectManager* manager, Vec3 base)
-{
-	const Vec3 axle = vec3_add(base, vec3_new(REAL_ZERO, REAL_INT(27), REAL_INT(5)));
-	PhysicsBody* stand = game_object_spawn_physics_body(manager, &(PhysicsBody){
-		.position = vec3_add(base, vec3_new(REAL_ZERO, REAL_INT(14), REAL_ZERO)), .orientation = quat_identity,
-		.shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(3), REAL_INT(14), REAL_INT(2)))},
-		.debug_color = (GpuVec3){0.3f, 0.35f, 0.4f},
-	});
-	// The offset center of mass loads the motor even after the ball leaves the paddle.
-	PhysicsBody* paddle = game_object_spawn_physics_body(manager, &(PhysicsBody){
-		.position = vec3_add(axle, vec3_new(REAL_INT(4), REAL_ZERO, REAL_ZERO)), .orientation = quat_identity,
-		.shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(16), REAL_INT(2), REAL_INT(2)))},
-		.inverse_mass = REAL(0.2), .elasticity = REAL(0.2), .friction = REAL(0.6),
-		.debug_color = (GpuVec3){0.95f, 0.25f, 0.1f},
-	});
-	PhysicsConstraint motor = physics_constraint_motor_init(stand, paddle, axle, vec3_new(REAL_ZERO, REAL_ZERO, REAL_ONE), REAL_TWO);
-	physics_scene_add_constraint(&manager->physics_scene, &motor);
-	game_object_spawn_physics_body(manager, &(PhysicsBody){
-		.position = vec3_add(axle, vec3_new(REAL_INT(12), REAL_INT(14), REAL_ZERO)), .orientation = quat_identity,
-		.shape = {.type = SHAPE_TYPE_SPHERE, .sphere = {.radius = REAL_INT(3)}},
-		.inverse_mass = REAL_ONE, .elasticity = REAL_HALF, .friction = REAL(0.6),
-		.debug_color = (GpuVec3){1, 0.85f, 0.2f},
-	});
-}
-
-static void spawn_platform_demo(GameObjectManager* manager, Vec3 start)
-{
-	game_object_spawn_physics_body(manager, &(PhysicsBody){
-		.position = start, .orientation = quat_identity,
-		.shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(14), REAL_INT(2), REAL_INT(10)))},
-		.inverse_mass = REAL_ZERO, .friction = REAL_ONE,
-		.mover = {.travel = vec3_new(REAL_INT(32), REAL_ZERO, REAL_ZERO), .period = REAL_INT(10)},
-		.debug_color = (GpuVec3){0.15f, 0.42f, 0.85f},
-	});
-	game_object_spawn_physics_body(manager, &(PhysicsBody){
-		.position = vec3_add(start, vec3_new(REAL_ZERO, REAL_INT(5), REAL_ZERO)), .orientation = quat_identity,
-		.shape = {.type = SHAPE_TYPE_BOX, .box = box_shape_create(vec3_new(REAL_INT(4), REAL_INT(3), REAL_INT(4)))},
-		.inverse_mass = REAL_ONE, .friction = REAL(0.95),
-		.debug_color = (GpuVec3){0.95f, 0.65f, 0.2f},
-	});
-}
-
 static bool draw_performance_panel(GuiContext* gui, f64 average_fps, f64 animation_ms, GpuVec2 position, f32 width)
 {
 	const GuiStyle* style = &gui->style;
@@ -638,8 +315,10 @@ static bool draw_performance_panel(GuiContext* gui, f64 average_fps, f64 animati
 	return reset;
 }
 
-int main()
+int main(int argc, char** argv)
 {
+	const char* scene_path = (argc > 1 && argv[1] && argv[1][0] != '\0') ? argv[1] : "data/scenes/demo.scene";
+
 	// Init multithreaded task system
 	TaskSystem task_system;
 	task_system_init(&task_system);
@@ -666,284 +345,25 @@ int main()
 
 	PhysicsScene* physics_scene = &game_object_manager.physics_scene;
 
-	{	// Add lots of bodies
-		const i32 sqrt_iter_count = 3;
-		for (i32 x = 0; x < sqrt_iter_count; ++x)
-		{
-			for (i32 z = 0; z < sqrt_iter_count; ++z)
-			{
-				const real spacing = REAL_INT(50);
-				const real pos_x = real_mul_i32(spacing, x - sqrt_iter_count/4); 
-				const real pos_z = real_mul_i32(spacing, z - sqrt_iter_count/4);
-
-				{	// Spheres
-
-					const real radius = REAL_INT(5);
-					game_object_spawn_physics_body(game_object_manager_ptr, &(PhysicsBody) {
-						.position = vec3_new(pos_x, REAL_INT(50), pos_z),
-						.orientation = quat_identity,
-						.linear_velocity = vec3_zero,
-						.shape = {
-							.type = SHAPE_TYPE_SPHERE,
-							.sphere = {
-								.radius = radius,
-							},
-						},
-						.inverse_mass = REAL_ONE,
-						.elasticity = REAL_HALF,
-						.friction = REAL_HALF,
-						.debug_color = (GpuVec3){1, 1, 0},
-					});
-				}
-
-				{	// Boxes	
-					const real w = REAL_INT(5);
-					const real h = REAL_INT(5);
-					const real d = REAL_INT(5);
-
-					game_object_spawn_physics_body(game_object_manager_ptr, &(PhysicsBody) {
-						.position = vec3_new(pos_x, REAL_INT(60), pos_z),
-						.orientation = quat_identity,
-						.linear_velocity = vec3_zero,
-						.shape = {
-							.type = SHAPE_TYPE_BOX,
-							.box = box_shape_create(vec3_new(w,h,d)),
-						},
-						.inverse_mass = REAL_ONE,
-						.elasticity = REAL(0.25),
-						.friction = REAL_HALF,
-						.debug_color = (GpuVec3){1, 1, 0},
-					});
-				}
-			}
-		}
-	}
-
+	Scene scene = {0};
+	char scene_error[512] = {0};
+	if (!scene_load_file(scene_path, game_object_manager_ptr, &gpu_device, &scene, scene_error, sizeof(scene_error)))
 	{
-		game_object_spawn_physics_body(game_object_manager_ptr, &(PhysicsBody) {
-			.position = vec3_new(REAL_ZERO, REAL_INT(20), REAL_ZERO),
-			.orientation = quat_identity,
-			.linear_velocity = vec3_zero,
-			.shape = {
-				.type = SHAPE_TYPE_BOX,
-				.box = box_shape_create(vec3_new(REAL_INT(5), REAL_INT(5), REAL_INT(5))),
-			},
-			.inverse_mass = REAL_ONE,
-			.elasticity = REAL_ONE,
-			.friction = REAL_HALF,
-			.debug_color = (GpuVec3){1, 0, 0},
-		});
-
-		// Floor
-		game_object_spawn_physics_body(game_object_manager_ptr, &(PhysicsBody) {
-			.position = vec3_new(REAL_ZERO, REAL_INT(-50), REAL_ZERO),
-			.orientation = quat_identity,
-			.linear_velocity = vec3_zero,
-			.shape = {
-				.type = SHAPE_TYPE_BOX,
-				.box = box_shape_create(vec3_new(REAL_INT(1000), REAL_INT(50), REAL_INT(1000))),
-			},
-			.inverse_mass = REAL_ZERO,
-			.elasticity = REAL_ONE,
-			.friction = REAL_HALF,
-			.debug_color = (GpuVec3){0.8f, 0.8f, 0.8f},
-		});
-
-		// Freestanding box stack beside the drop grid.
-		const i32 boxes_per_side = 4;
-		const real box_half_size = REAL_INT(5);
-		const real box_clearance = REAL(0.005);
-		const real box_spacing = real_add(real_double(box_half_size), box_clearance);
-		const real center_offset = real_half(real_mul_i32(box_spacing, boxes_per_side - 1));
-		const Shape stack_box = {
-			.type = SHAPE_TYPE_BOX,
-			.box = box_shape_create(vec3_new(box_half_size, box_half_size, box_half_size)),
-		};
-		for (i32 level = 0; level < boxes_per_side; ++level)
-		{
-			const real height = real_add(box_half_size, real_mul_i32(box_spacing, level));
-			for (i32 x = 0; x < boxes_per_side; ++x)
-			{
-				const real pos_x = real_add(real_sub(REAL_INT(-40), center_offset), real_mul_i32(box_spacing, x));
-				for (i32 z = 0; z < boxes_per_side; ++z)
-				{
-					const real pos_z = real_add(real_sub(REAL_INT(35), center_offset), real_mul_i32(box_spacing, z));
-					const bool blue = (x + level + z) % 2 == 0;
-					game_object_spawn_physics_body(game_object_manager_ptr, &(PhysicsBody) {
-						.position = vec3_new(pos_x, height, pos_z),
-						.orientation = quat_identity,
-						.shape = stack_box,
-						.inverse_mass = REAL_ONE,
-						.elasticity = REAL_ZERO,
-						.friction = REAL(0.8),
-						.debug_color = blue ? (GpuVec3){0.2f, 0.55f, 1} : (GpuVec3){1, 0.55f, 0.15f},
-					});
-				}
-			}
-		}
-
-		spawn_box_chain(game_object_manager_ptr, vec3_new(REAL_ZERO, REAL_INT(120), REAL_ZERO), false);
-		spawn_box_chain(game_object_manager_ptr, vec3_new(REAL_INT(90), REAL_INT(120), REAL_ZERO), true);
-		spawn_shoulder_demo(game_object_manager_ptr);
-		spawn_ragdoll_demo(game_object_manager_ptr, vec3_new(REAL_INT(250), REAL_INT(62), REAL_ZERO));
-		spawn_motor_demo(game_object_manager_ptr, vec3_new(REAL_INT(345), REAL_ZERO, REAL_ZERO));
-		spawn_platform_demo(game_object_manager_ptr, vec3_new(REAL_INT(420), REAL_INT(9), REAL_ZERO));
-
-		{
-			// side length s
-			const real s = REAL_INT(15);
-			const real a = real_div(s, real_double(real_sqrt(REAL_TWO)));
-			const real half_s = real_half(s);
-			const Vec3 tetrahedron_points[] = 
-			{
-				vec3_new( half_s,          REAL_ZERO, real_neg(a)),
-				vec3_new( real_neg(half_s), REAL_ZERO, real_neg(a)),
-				vec3_new( REAL_ZERO,      half_s,     a),
-				vec3_new( REAL_ZERO,      real_neg(half_s), a)
-			};
-
-			game_object_spawn_physics_body(game_object_manager_ptr, &(PhysicsBody) {
-				.position = vec3_new(REAL_ZERO, REAL_INT(5), REAL_ZERO),
-				.orientation = quat_identity,
-				.linear_velocity = vec3_zero,
-				.shape = {
-					.type = SHAPE_TYPE_CONVEX,
-					.convex = convex_shape_create(
-						tetrahedron_points, 
-						ARRAY_COUNT(tetrahedron_points)
-					),
-				},
-				.inverse_mass = REAL_ONE,
-				.elasticity = REAL(0.75),
-				.friction = REAL_HALF,
-				.debug_color = (GpuVec3){0, 1, 1},
-			});
-
-			const real w = REAL_INT(5);
-			const real h = REAL_INT(5);
-			const real d = REAL_INT(5);
-			const Vec3 box_points[] =
-			{
-				vec3_new(real_neg(w), real_neg(h), d),
-				vec3_new(w,            real_neg(h), d),
-				vec3_new(real_neg(w), h,            d),
-				vec3_new(w,            h,            d),
-
-				vec3_new(real_neg(w), real_neg(h), real_neg(d)),
-				vec3_new(w,            real_neg(h), real_neg(d)),
-				vec3_new(real_neg(w), h,            real_neg(d)),
-				vec3_new(w,            h,            real_neg(d)),
-			};
-
-			game_object_spawn_physics_body(game_object_manager_ptr, &(PhysicsBody) {
-				.position = vec3_new(REAL_INT(-50), REAL_INT(50), REAL_ZERO),
-				.orientation = quat_identity,
-				.linear_velocity = vec3_zero,
-				.shape = {
-					.type = SHAPE_TYPE_CONVEX,
-					.convex = convex_shape_create(
-						box_points, 
-						ARRAY_COUNT(box_points)
-					),
-				},
-				.inverse_mass = REAL_ONE,
-				.elasticity = REAL_ONE,
-				.friction = REAL_HALF,
-				.debug_color = (GpuVec3){0, 1, 1},
-			});
-		}
+		printf("Failed to load scene '%s': %s\n", scene_path, scene_error);
+		gpu_destroy_device(&gpu_device);
+		game_object_manager_destroy(game_object_manager_ptr);
+		task_system_shutdown(&task_system);
+		return 1;
 	}
 
 	Character character;
-	character_create(game_object_manager_ptr, &gpu_device, &character);
-
-	// Set up Static Model
-	StaticModel static_model;
-	if (!static_model_load("data/meshes/Monkey.glb", &gpu_device, &static_model))
+	if (!character_bind(&scene, &character))
 	{
-		printf("Failed to Load Static Model\n");
+		scene_destroy(&scene, &gpu_device);
+		gpu_destroy_device(&gpu_device);
+		game_object_manager_destroy(game_object_manager_ptr);
+		task_system_shutdown(&task_system);
 		return 1;
-	}
-
-	// Set up Animated Model 
-	AnimatedModel animated_model;
-	if (!animated_model_load("data/meshes/cesium_man.glb", &gpu_device, &animated_model))
-	//if (!animated_model_load("data/meshes/blender_simple.glb", &gpu_device, &animated_model))
-	//if (!animated_model_load("data/meshes/running.glb", &gpu_device, &animated_model))
-	{
-		printf("Failed to Load Animated Model\n");
-		return 1;
-	}
-	
-	// Generate some random animated + static meshes
-	const i32 objects_to_create = 1000;
-	for (i32 i = 0; i < objects_to_create; ++i)
-	{
-		GameObjectHandle new_object_handle = ADD_OBJECT(game_object_manager_ptr);
-
-		const bool create_animated_model = true; //(i % 2) != 0;
-		if (create_animated_model)
-		{
-			GpuBufferCreateInfo joints_buffer_create_info = {
-				.usage = GPU_BUFFER_USAGE_STORAGE_BUFFER,
-				.is_cpu_visible = true,
-				.size = animated_model.joints_buffer_size * swapchain_count,
-				.data = NULL,
-			};
-			GpuBuffer joint_matrices_buffer;
-			gpu_create_buffer(&gpu_device, &joints_buffer_create_info, &joint_matrices_buffer);
-
-			AnimatedModelComponent animated_model_component_data = {
-				.animated_model = animated_model,
-				.disable_shadow_casting = true, // Cesium Man crowd
-				.joint_matrices_buffer = joint_matrices_buffer,
-				.mapped_buffer_data = gpu_map_buffer(&gpu_device, &joint_matrices_buffer),
-				.animation_rate = rand_real(REAL(0.0001), REAL_INT(5)),
-			};
-			OBJECT_CREATE_COMPONENT(AnimatedModelComponent, game_object_manager_ptr, new_object_handle, animated_model_component_data);
-		}
-		else
-		{
-			StaticModelComponent static_model_component_data = {
-				.static_model = static_model,
-			};
-			OBJECT_CREATE_COMPONENT(StaticModelComponent, game_object_manager_ptr, new_object_handle, static_model_component_data);
-		}
-
-		const real spawn_scale = create_animated_model ? real_from_ratio(objects_to_create, 25) : real_from_ratio(objects_to_create, 100);
-		const Vec3 scale = vec3_new(spawn_scale, spawn_scale, spawn_scale);
-		
-		const real spawn_span = real_from_ratio(objects_to_create, 2);
-		Vec3 translation = vec3_new(
-			rand_real(real_neg(spawn_span), spawn_span),
-			real_add(rand_real(real_neg(spawn_span), spawn_span), REAL_INT(500)),
-			rand_real(real_neg(spawn_span), spawn_span)
-		);
-
-		translation = vec3_add(translation, vec3_new(REAL_ZERO, REAL_ZERO, real_neg(real_double(spawn_span))));
-
-		const Quat rotation	=	create_animated_model 
-							?	quat_identity
-							:	quat_new(
-									vec3_normalize(vec3_new(
-										rand_real(REAL_NEG_ONE, REAL_ONE),
-										rand_real(REAL_NEG_ONE, REAL_ONE),
-										rand_real(REAL_NEG_ONE, REAL_ONE)
-									)), 
-									degrees_to_radians(rand_real(REAL_INT(-180), REAL_INT(180)))
-								);
-
-		TransformComponent t = {
-			.trs = {
-				.scale = scale,
-				.rotation = rotation,
-				.translation = translation, 
-			},
-			.parent = {},
-		};
-
-
-		OBJECT_CREATE_COMPONENT(TransformComponent, game_object_manager_ptr, new_object_handle, t);
 	}
 
 	// Create Per Object Bind Group Layout at set index 1
@@ -1200,7 +620,7 @@ int main()
 	// BEGIN DEBUG DRAW SETUP
 	DebugDrawContext debug_draw_context;
 	debug_draw_init(&gpu_device, &debug_draw_context);
-	const Vec3 sun_direction = vec3_normalize(vec3_new(REAL(-0.55), REAL_ONE, REAL(0.4)));
+	const Vec3 sun_direction = scene.sun_direction;
 	DeferredRenderer renderer = {.cascades_enabled = true};
 	deferred_init(&renderer, &gpu_device, &global_bind_group_layout, &per_object_bind_group_layout, &debug_draw_context.bind_group_layout);
 	sbuffer(MeshDraw) meshes = NULL;
@@ -1380,7 +800,6 @@ int main()
 			{
 				current_task_data = FCS_MEM_ALLOC_ZEROED(sizeof(AnimationUpdateTaskData));
 				*current_task_data = (AnimationUpdateTaskData) {
-					.animated_model = &animated_model,
 					.delta_time = delta_time,
 					.global_animation_rate = real_from_f32(global_animation_rate),
 					.frame_index = current_frame,
@@ -1390,11 +809,9 @@ int main()
 
 			sb_push(current_task_data->components_to_update, animated_model_component);
 
-			const bool is_last_object = obj_idx == (sb_count(game_object_manager.game_object_array) - 1);
 			const bool component_update_limit_reached = sb_count(current_task_data->components_to_update) > num_updates_per_task;
-			const bool should_start_task = is_last_object || component_update_limit_reached;
 
-			if (should_start_task)
+			if (component_update_limit_reached)
 			{
 				const bool multithread = true;
 				if (multithread)
@@ -1413,6 +830,17 @@ int main()
 
 				current_task_data = NULL;
 			}	
+		}
+
+		if (current_task_data)
+		{
+			TaskDesc animation_task_desc = {
+				.task_function = animation_update_task,
+				.argument = current_task_data,
+			};
+			Task* new_animation_task = task_system_add_task(&task_system, &animation_task_desc);
+			sb_push(animation_tasks, new_animation_task);
+			current_task_data = NULL;
 		}
 
 		// Need to wait on animation update
@@ -1601,7 +1029,7 @@ int main()
 			for (i32 body_idx = 0; body_idx < sb_count(physics_scene->bodies); ++body_idx)
 			{
 				const PhysicsBody* body = physics_scene->bodies[body_idx];
-				if (body == character_collider) { continue; } // The mech mesh represents this body.
+				if (body->hide_debug_draw) { continue; }
 				switch (body->shape.type)
 				{
 					case SHAPE_TYPE_SPHERE: 
@@ -1724,7 +1152,7 @@ int main()
 	gpu_device_wait_idle(&gpu_device);
 
 	// Cleanup
-	static_model_free(&gpu_device, &static_model);
+	scene_destroy(&scene, &gpu_device);
 
 	sb_free(meshes);
 	deferred_shutdown(&renderer, &gpu_device);

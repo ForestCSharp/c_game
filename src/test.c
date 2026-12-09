@@ -13,6 +13,7 @@
 #include <string.h>
 #include "file_helpers.h"
 #include "truetype.h"
+#include "scene/scene_eval.h"
 
 bool test_real_math();
 bool test_mat3_inverse();
@@ -55,6 +56,9 @@ bool test_arena_oom_null_return();
 bool test_arena_growth();
 bool test_ttf_slug_coverage();
 bool test_ttf_slug_bands();
+bool test_scene_dsl_expressions_and_control_flow();
+bool test_scene_dsl_errors();
+bool test_scene_load_demo_file();
 
 int main()
 {
@@ -100,6 +104,9 @@ int main()
 	success &= test_arena_growth();
 	success &= test_ttf_slug_coverage();
 	success &= test_ttf_slug_bands();
+	success &= test_scene_dsl_expressions_and_control_flow();
+	success &= test_scene_dsl_errors();
+	success &= test_scene_load_demo_file();
 
 
 	if (!success)
@@ -1803,6 +1810,217 @@ bool test_large_floor_collision()
 	assert(real_lt(real_abs(sphere->linear_velocity.y), REAL(0.1)));
 
 	physics_scene_destroy(&scene);
+	printf("PASSED\n");
+	return true;
+}
+
+bool test_scene_dsl_expressions_and_control_flow()
+{
+	printf("  test_scene_dsl_expressions_and_control_flow... ");
+
+	const i64 mem_before = get_allocated_memory();
+	const char* src =
+		"scene { seed: 42, sun_direction: vec3(0, 1, 0) }\n"
+		"let base_y = 2 + 3 * 4\n"
+		"def make_pair(origin, spacing) {\n"
+		"    let items = []\n"
+		"    for i in 0..4 step 2 {\n"
+		"        let b = entity {\n"
+		"            physics_body {\n"
+		"                pos: origin + vec3(i * spacing, base_y, 0)\n"
+		"                shape: box(vec3(1, 2, 3))\n"
+		"                inv_mass: (i == 0) ? 0 : 1\n"
+		"                color: (i % 4 == 0) ? vec3(1, 0, 0) : vec3(0, 1, 0)\n"
+		"            }\n"
+		"        }\n"
+		"        push(items, b)\n"
+		"    }\n"
+		"    if len(items) == 2 {\n"
+		"        constraint distance { a: items[0], b: items[1], pivot: pos_of(items[0]) }\n"
+		"    }\n"
+		"}\n"
+		"make_pair(vec3(10, 0, 0), 5)\n"
+		"entity root {\n"
+		"    transform { pos: vec3(1, 2, 3), rot: quat_axis_angle(vec3(0, 1, 0), 90), scale: 2 }\n"
+		"}\n"
+		"entity child {\n"
+		"    transform { pos: vec3(0, 5, 0), parent: root, ignore_rotation: true }\n"
+		"    camera { fov: 75 }\n"
+		"}\n"
+		"for side in [-1, 1] {\n"
+		"    entity {\n"
+		"        physics_body {\n"
+		"            pos: local_to_world(root, vec3(side * 10, 0, 0))\n"
+		"            shape: sphere(2.5)\n"
+		"            mass: 2\n"
+		"        }\n"
+		"    }\n"
+		"}\n";
+
+	SceneData data = {0};
+	char err[256] = {0};
+	const bool ok = scene_parse_and_eval(src, &data, err, sizeof(err));
+	if (!ok) { printf("FAILED (%s)\n", err); return false; }
+
+	assert(data.has_sun_direction);
+	assert(vec3_nearly_equal(data.sun_direction, vec3_new(REAL_ZERO, REAL_ONE, REAL_ZERO)));
+	assert(data.seed == 42);
+	assert(sb_count(data.entities) == 6);
+	assert(sb_count(data.constraints) == 1);
+
+	// Check pair bodies from def + for step + ternary + precedence (base_y = 14)
+	assert(vec3_nearly_equal(data.entities[0].physics_body.position, vec3_new(REAL_INT(10), REAL_INT(14), REAL_ZERO)));
+	assert(real_eq(data.entities[0].physics_body.inverse_mass, REAL_ZERO));
+	assert(data.entities[0].physics_body.debug_color.x > 0.9f);
+
+	assert(vec3_nearly_equal(data.entities[1].physics_body.position, vec3_new(REAL_INT(20), REAL_INT(14), REAL_ZERO)));
+	assert(real_eq(data.entities[1].physics_body.inverse_mass, REAL_ONE));
+	assert(data.entities[1].physics_body.debug_color.y > 0.9f);
+
+	assert(data.constraints[0].type == PHYSICS_CONSTRAINT_TYPE_DISTANCE);
+	assert(data.constraints[0].entity_a == 0 && data.constraints[0].entity_b == 1);
+	assert(vec3_nearly_equal(data.constraints[0].pivot, vec3_new(REAL_INT(10), REAL_INT(14), REAL_ZERO)));
+
+	// Check named hierarchy
+	const i64 root_idx = scene_data_find_entity(&data, "root");
+	const i64 child_idx = scene_data_find_entity(&data, "child");
+	assert(root_idx == 2 && child_idx == 3);
+	assert(data.entities[child_idx].transform.parent_entity == root_idx);
+	assert(data.entities[child_idx].transform.ignore_rotation);
+	assert(data.entities[child_idx].has_camera && data.entities[child_idx].camera.fov == 75.0f);
+
+	// Check mass -> inv_mass conversion and local_to_world rotation (90 deg around Y maps +X to -Z)
+	assert(real_nearly_equal(data.entities[4].physics_body.inverse_mass, REAL_HALF));
+	assert(vec3_nearly_equal(data.entities[4].physics_body.position, vec3_new(REAL_INT(1), REAL_INT(2), REAL_INT(13))));
+	assert(vec3_nearly_equal(data.entities[5].physics_body.position, vec3_new(REAL_INT(1), REAL_INT(2), REAL_INT(-7))));
+
+	scene_data_destroy(&data);
+	assert(get_allocated_memory() == mem_before);
+
+	printf("PASSED\n");
+	return true;
+}
+
+bool test_scene_dsl_errors()
+{
+	printf("  test_scene_dsl_errors... ");
+
+	const i64 mem_before = get_allocated_memory();
+	const char* bad_cases[] = {
+		"let x = 1 / 0",
+		"let x = undefined_var",
+		"for i in 0..10 step 0 { }",
+		"entity dup {} entity dup {}",
+		"entity { physics_body { pos: vec3(0, 0, 0) } }",
+		"entity { unknown_comp {} }",
+		"entity { transform { pos: 123 } }",
+		"entity a {} entity b {} constraint distance { a: a, b: b, pivot: vec3(0, 0, 0) }",
+		"let s = \"unterminated",
+		"entity { transform { pos: vec3(1, 2, 3) }",
+	};
+
+	for (i32 i = 0; i < (i32)ARRAY_COUNT(bad_cases); ++i)
+	{
+		SceneData data = {0};
+		char err[256] = {0};
+		const bool ok = scene_parse_and_eval(bad_cases[i], &data, err, sizeof(err));
+		assert(!ok);
+		assert(err[0] != '\0');
+		assert(strstr(err, "line ") != NULL);
+		scene_data_destroy(&data);
+	}
+
+	assert(get_allocated_memory() == mem_before);
+	printf("PASSED\n");
+	return true;
+}
+
+bool test_scene_load_demo_file()
+{
+	printf("  test_scene_load_demo_file... ");
+
+	const i64 mem_before = get_allocated_memory();
+	SceneData data = {0};
+	char err[512] = {0};
+	const bool ok = scene_parse_and_eval_file("data/scenes/demo.scene", &data, err, sizeof(err));
+	if (!ok) { printf("FAILED (%s)\n", err); return false; }
+
+	// 18 drop grid + 1 red box + 1 floor + 64 stack + 8 chains + 2 shoulder + 10 ragdoll
+	// + 3 motor + 2 platform + 2 convex + 8 character + 1000 crowd = 1119
+	assert(sb_count(data.entities) == 1119);
+	// 3 unlocked chain + 5 locked chain + 1 shoulder + 9 ragdoll + 1 motor = 19
+	assert(sb_count(data.constraints) == 19);
+
+	// Verify locked box chain constraint order: root hinge comes after outer distance+orientation constraints.
+	assert(data.constraints[3].type == PHYSICS_CONSTRAINT_TYPE_DISTANCE);
+	assert(data.constraints[4].type == PHYSICS_CONSTRAINT_TYPE_ORIENTATION);
+	assert(data.constraints[5].type == PHYSICS_CONSTRAINT_TYPE_DISTANCE);
+	assert(data.constraints[6].type == PHYSICS_CONSTRAINT_TYPE_ORIENTATION);
+	assert(data.constraints[7].type == PHYSICS_CONSTRAINT_TYPE_HINGE);
+	assert(data.constraints[7].limited);
+
+	// Verify required named entities and player hierarchy
+	const i64 player_root = scene_data_find_entity(&data, "player_root");
+	const i64 player_body = scene_data_find_entity(&data, "player_body");
+	const i64 player_legs = scene_data_find_entity(&data, "player_legs");
+	const i64 camera_root = scene_data_find_entity(&data, "camera_root");
+	const i64 main_camera = scene_data_find_entity(&data, "main_camera");
+	assert(player_root >= 0 && player_body >= 0 && player_legs >= 0 && camera_root >= 0 && main_camera >= 0);
+	assert(data.entities[player_root].has_physics_body);
+	assert(data.entities[player_root].physics_body.hide_debug_draw);
+	assert(data.entities[player_root].has_player_control);
+	assert(data.entities[player_body].transform.parent_entity == player_root);
+	assert(data.entities[player_legs].transform.parent_entity == player_body);
+	assert(data.entities[player_legs].transform.ignore_rotation);
+	assert(data.entities[main_camera].transform.parent_entity == camera_root);
+	assert(data.entities[main_camera].has_camera);
+
+	// Populate a headless PhysicsScene from demo.scene and step it to verify all shapes and joints.
+	PhysicsScene physics = {0};
+	physics_scene_init(&physics);
+	sbuffer(PhysicsBody*) bodies = NULL;
+	sb_reserve(bodies, (i32)sb_count(data.entities));
+	for (i64 i = 0; i < sb_count(data.entities); ++i)
+	{
+		PhysicsBody* body = NULL;
+		if (data.entities[i].has_physics_body)
+		{
+			PhysicsBody built = scene_build_physics_body(&data.entities[i].physics_body);
+			body = physics_scene_add_body(&physics, &built);
+		}
+		sb_push(bodies, body);
+	}
+	for (i32 i = 0; i < sb_count(data.constraints); ++i)
+	{
+		const SceneConstraintDesc* c = &data.constraints[i];
+		scene_add_constraint_to_physics_scene(&physics, c, bodies[c->entity_a], bodies[c->entity_b]);
+	}
+	assert(sb_count(physics.bodies) == 112); // 111 physics demos + 1 player collider
+	assert(sb_count(physics.constraints) == 19);
+
+	for (i32 step = 0; step < 10; ++step)
+	{
+		physics_scene_update(&physics, REAL_RATIO(1, 60));
+	}
+
+	sb_free(bodies);
+	physics_scene_destroy(&physics);
+	scene_data_destroy(&data);
+
+	// Also verify minimal.scene (ground plane + single box + 8-entity mech character = 10 entities)
+	SceneData minimal = {0};
+	const bool minimal_ok = scene_parse_and_eval_file("data/scenes/minimal.scene", &minimal, err, sizeof(err));
+	if (!minimal_ok) { printf("FAILED minimal.scene (%s)\n", err); return false; }
+	assert(sb_count(minimal.entities) == 10);
+	assert(sb_count(minimal.constraints) == 0);
+	assert(scene_data_find_entity(&minimal, "floor") >= 0);
+	assert(scene_data_find_entity(&minimal, "test_box") >= 0);
+	assert(scene_data_find_entity(&minimal, "player_root") >= 0);
+	assert(scene_data_find_entity(&minimal, "main_camera") >= 0);
+	scene_data_destroy(&minimal);
+
+	assert(get_allocated_memory() == mem_before);
+
 	printf("PASSED\n");
 	return true;
 }

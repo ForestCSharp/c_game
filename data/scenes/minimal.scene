@@ -1,0 +1,124 @@
+// Minimal test scene: ground plane, mech character, and a single dynamic box.
+
+scene {
+	seed: 1
+	sun_direction: normalize(vec3(-0.55, 1, 0.4))
+}
+
+// ---- Ground Plane ----
+
+entity floor {
+	physics_body {
+		pos: vec3(0, -50, 0)
+		shape: box(vec3(1000, 50, 1000))
+		inv_mass: 0
+		elasticity: 0.5
+		friction: 0.8
+		color: vec3(0.8, 0.8, 0.8)
+	}
+}
+
+// ---- Single Physics Box ----
+
+entity test_box {
+	physics_body {
+		pos: vec3(0, 20, 0)
+		shape: box(vec3(5, 5, 5))
+		inv_mass: 1
+		elasticity: 0.4
+		friction: 0.6
+		color: vec3(1, 0.25, 0.2)
+	}
+}
+
+// ---- Player Character Hierarchy ----
+
+let char_pos = vec3(0, 75, 150)
+let char_scale = vec3(5, 5, 5)
+
+entity player_root {
+	transform {
+		pos: char_pos
+		scale: char_scale
+	}
+	physics_body {
+		pos: char_pos + vec3(0, -4.5 * char_scale.y, 0)
+		shape: box(vec3(4.5, 8, 4.5) * char_scale)
+		inv_mass: 0
+		elasticity: 0
+		friction: 0.8
+		debug_draw: false
+	}
+	player_control {
+		move_speed: 200
+	}
+}
+
+entity player_body {
+	transform {
+		parent: player_root
+	}
+	static_model {
+		path: "data/meshes/StarterMech_Body.glb"
+	}
+}
+
+entity player_head {
+	transform {
+		pos: vec3(0, 2.5, 0)
+		parent: player_body
+	}
+	static_model {
+		path: "data/meshes/StarterMech_Head.glb"
+	}
+}
+
+entity player_left_arm {
+	transform {
+		pos: vec3(3.25, 0, 0)
+		parent: player_body
+	}
+	static_model {
+		path: "data/meshes/StarterMech_Arm.glb"
+	}
+}
+
+entity player_right_arm {
+	transform {
+		pos: vec3(-3.25, 0, 0)
+		parent: player_body
+	}
+	static_model {
+		path: "data/meshes/StarterMech_Arm.glb"
+	}
+}
+
+entity player_legs {
+	transform {
+		pos: vec3(0, -4.5, 0)
+		parent: player_body
+		ignore_rotation: true
+	}
+	static_model {
+		path: "data/meshes/StarterMech_Legs.glb"
+	}
+}
+
+entity camera_root {
+	transform {
+		pos: char_pos
+		rot: quat_axis_angle(vec3(1, 0, 0), -15)
+	}
+}
+
+entity main_camera {
+	transform {
+		pos: vec3(0, 0, 200)
+		parent: camera_root
+	}
+	camera {
+		up: vec3(0, 1, 0)
+		forward: vec3(0, 0, 1)
+		fov: 60
+	}
+}
