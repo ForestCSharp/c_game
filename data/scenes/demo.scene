@@ -484,7 +484,7 @@ entity cesium_crowd {
 	animated_model {
 		path: "data/meshes/cesium_man.glb"
 		rate: 1.15166
-		start_time: 1.18367
+		start_time: 1.79219
 		cast_shadows: false
 	}
 	scatter {
@@ -497,11 +497,23 @@ entity cesium_crowd {
 
 entity {
 	transform {
-		pos: vec3(-208.029, 2.76105, 27.6823)
+		pos: vec3(-225.725, 2.76105, 27.6823)
+		rot: quat_axis_angle(vec3(0, 1, 0), 28.0644)
 		scale: vec3(469.506, 469.506, 469.506)
 	}
 	static_model {
 		path: "data/meshes/pica_pica_pallet.glb"
+	}
+}
+
+entity {
+	transform {
+		pos: vec3(138.927, 5.21014, 215.564)
+		scale: vec3(32.5715, 32.5715, 32.5715)
+	}
+	animated_model {
+		path: "data/meshes/running.glb"
+		start_time: 0.134668
 	}
 }
 
